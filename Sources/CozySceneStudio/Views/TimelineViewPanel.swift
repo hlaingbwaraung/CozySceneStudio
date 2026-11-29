@@ -152,7 +152,7 @@ struct TimelineViewPanel: View {
             } label: {
                 Image(systemName: range.muted ? "speaker.slash" : "waveform")
                     .font(.caption)
-                    .foregroundStyle(range.muted ? .secondary : .red)
+                    .foregroundStyle(range.muted ? Color.secondary : Color.red)
             }
             .buttonStyle(.borderless)
             .frame(width: 18)
@@ -234,7 +234,7 @@ struct TimelineViewPanel: View {
             } label: {
                 Image(systemName: range.muted ? "eye.slash" : "captions.bubble.fill")
                     .font(.caption)
-                    .foregroundStyle(range.muted ? .secondary : .yellow)
+                    .foregroundStyle(range.muted ? Color.secondary : Color.yellow)
             }
             .buttonStyle(.borderless)
             .frame(width: 18)

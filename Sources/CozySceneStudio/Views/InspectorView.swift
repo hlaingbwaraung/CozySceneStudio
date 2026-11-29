@@ -173,7 +173,7 @@ struct InspectorView: View {
                             controller.seek(to: cue.startTime)
                         } label: {
                             Image(systemName: isCurrent ? "play.circle.fill" : "play.circle")
-                                .foregroundStyle(isCurrent ? .yellow : .secondary)
+                                .foregroundStyle(isCurrent ? Color.yellow : Color.secondary)
                         }
                         .buttonStyle(.borderless)
                         .help("Jump playhead to this cue")
