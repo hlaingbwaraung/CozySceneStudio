@@ -1,4 +1,4 @@
-# CozyScene Studio v1.3.0 (macOS Video Maker)
+# CozyScene Studio v1.3.1 (macOS Video Maker)
 
 A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically calibrated to animate and edit every detail of `Cozy_Rainy_Night_Study_Room.png` (and any custom room artwork).
 

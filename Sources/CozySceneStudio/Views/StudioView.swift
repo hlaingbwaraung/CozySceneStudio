@@ -26,6 +26,11 @@ struct StudioView: View {
             // Bottom Multi-Track Video Timeline (with Live Voice Waveform & Subtitle Cues!)
             TimelineViewPanel(controller: controller)
                 .frame(height: 252)
+
+            Divider()
+
+            // Bottom-Left Version Badge & Studio Status Bar
+            bottomStatusBar
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -309,5 +314,30 @@ struct StudioView: View {
             width: size.width,
             height: size.height
         )
+    }
+
+    private var bottomStatusBar: some View {
+        HStack(spacing: 8) {
+            Text(CozySceneResources.appVersion)
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.cyan)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(Color.cyan.opacity(0.14), in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.35), lineWidth: 1))
+
+            Text("CozyScene Studio")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.secondary)
+
+            Spacer()
+
+            Text("\(controller.project.fps) fps • Pixel-Exact Masks Active")
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 5)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
