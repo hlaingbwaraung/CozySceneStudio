@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # CozyScene Studio — One-Step macOS Installer
-# Compiles the native SwiftUI app, builds the .app bundle with icon,
-# installs it into /Applications, and opens it.
+# Compiles the native SwiftUI app, generates AppIcon.icns, packages the .app bundle,
+# installs into /Applications, and launches it.
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Error: This installer must be run on macOS (detected: $(uname -s))."
@@ -37,8 +37,8 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BUILD_DIR}/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
-# Copy default scene image & SwiftPM resource bundle
-cp "Sources/CozySceneStudio/Resources/Cozy_Rainy_Night_Study_Room.png" "${APP_BUNDLE}/Contents/Resources/"
+# Copy default scene image & SwiftPM resource bundles
+cp "Sources/CozySceneCore/Resources/Cozy_Rainy_Night_Study_Room.png" "${APP_BUNDLE}/Contents/Resources/"
 for bundle in "${BUILD_DIR}"/*.bundle; do
   if [ -d "${bundle}" ]; then
     cp -R "${bundle}" "${APP_BUNDLE}/Contents/Resources/"
@@ -49,7 +49,8 @@ done
 ICON_PLIST_ENTRY=""
 if [ -f "Assets/AppIcon.png" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
   echo "    Generating macOS AppIcon.icns..."
-  ICONSET_DIR="$(mktemp -d)/AppIcon.iconset"
+  ICON_TMP="$(mktemp -d)"
+  ICONSET_DIR="${ICON_TMP}/AppIcon.iconset"
   mkdir -p "${ICONSET_DIR}"
   for sz in 16 32 128 256 512; do
     sips -z "${sz}" "${sz}" "Assets/AppIcon.png" --out "${ICONSET_DIR}/icon_${sz}x${sz}.png" >/dev/null
@@ -57,7 +58,7 @@ if [ -f "Assets/AppIcon.png" ] && command -v sips >/dev/null 2>&1 && command -v 
     sips -z "${sz2}" "${sz2}" "Assets/AppIcon.png" --out "${ICONSET_DIR}/icon_${sz}x${sz}@2x.png" >/dev/null
   done
   iconutil -c icns "${ICONSET_DIR}" -o "${APP_BUNDLE}/Contents/Resources/AppIcon.icns"
-  rm -rf "$(dirname "${ICONSET_DIR}")"
+  rm -rf "${ICON_TMP}"
   ICON_PLIST_ENTRY="    <key>CFBundleIconFile</key>
     <string>AppIcon</string>"
 fi
@@ -82,9 +83,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>2</string>
 ${ICON_PLIST_ENTRY}
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
@@ -99,6 +100,11 @@ EOF
 # Ad-hoc sign so macOS Gatekeeper allows local launch cleanly
 if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "${APP_BUNDLE}" >/dev/null 2>&1 || true
+fi
+
+if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
+  echo "Built ${APP_BUNDLE} (SKIP_INSTALL=1)"
+  exit 0
 fi
 
 echo "3/4 Installing to ${INSTALL_DEST}..."

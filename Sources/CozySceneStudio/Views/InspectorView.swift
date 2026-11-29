@@ -1,12 +1,16 @@
+import CozySceneCore
 import SwiftUI
 
 struct InspectorView: View {
     @Binding var project: SceneProject
     let selectedSection: DetailSection
+    @Binding var audioEnabled: Bool
+    let onResetSection: () -> Void
+    let onResetAll: () -> Void
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     Image(systemName: selectedSection.icon)
                         .foregroundStyle(selectedSection.accentColor)
@@ -14,8 +18,19 @@ struct InspectorView: View {
                     Text(selectedSection.rawValue)
                         .font(.headline)
                     Spacer()
+                    Menu {
+                        Button("Reset \(selectedSection.rawValue)") { onResetSection() }
+                        Divider()
+                        Button("Reset All Settings", role: .destructive) { onResetAll() }
+                    } label: {
+                        Image(systemName: "arrow.counterclockwise")
+                            .font(.caption)
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                    .help("Reset settings")
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, 2)
 
                 Divider()
 
@@ -54,7 +69,7 @@ struct InspectorView: View {
         Toggle("Enable Window Rain", isOn: $project.rainEnabled)
         SliderRow(title: "Rain Intensity", value: $project.rainIntensity, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Fall Speed", value: $project.rainSpeed, range: 0.3...2.2, format: "%.2fx")
-        SliderRow(title: "Wind Tilt", value: $project.rainWindAngle, range: -0.4...0.4, format: "%.2f rad")
+        SliderRow(title: "Wind Tilt", value: $project.rainWindAngle, range: -0.4...0.4, format: "%.0f°", multiplier: 57.2958)
         Divider()
         Toggle("Sliding Glass Droplets", isOn: $project.glassDropsEnabled)
         SliderRow(title: "Droplet Density", value: $project.glassDropsDensity, range: 0...1, format: "%.0f%%", multiplier: 100)
@@ -161,11 +176,14 @@ struct InspectorView: View {
 
     @ViewBuilder
     private var audioControls: some View {
+        Toggle("Preview Live Ambience", isOn: $audioEnabled)
+            .toggleStyle(.switch)
+        Divider()
         SliderRow(title: "Rain on Glass", value: $project.audioRainVolume, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Distant Thunder", value: $project.audioThunderVolume, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Vinyl Crackle", value: $project.audioVinylVolume, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Warm Lo-Fi Pad", value: $project.audioPadVolume, range: 0...1, format: "%.0f%%", multiplier: 100)
-        Text("Synthesized natively with AVAudioEngine and muxed into exported MP4/MOV videos.")
+        Text("Synthesized in stereo with AVAudioEngine and interleaved directly into exported MP4/MOV videos.")
             .font(.caption)
             .foregroundStyle(.secondary)
     }

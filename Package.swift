@@ -7,17 +7,29 @@ let package = Package(
         .macOS(.v14)
     ],
     products: [
+        .library(
+            name: "CozySceneCore",
+            targets: ["CozySceneCore"]
+        ),
         .executable(
             name: "CozySceneStudio",
             targets: ["CozySceneStudio"]
         )
     ],
     targets: [
-        .executableTarget(
-            name: "CozySceneStudio",
+        .target(
+            name: "CozySceneCore",
             resources: [
                 .process("Resources")
             ]
+        ),
+        .executableTarget(
+            name: "CozySceneStudio",
+            dependencies: ["CozySceneCore"]
+        ),
+        .testTarget(
+            name: "CozySceneCoreTests",
+            dependencies: ["CozySceneCore"]
         )
     ]
 )

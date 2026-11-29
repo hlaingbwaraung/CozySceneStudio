@@ -1,0 +1,35 @@
+name: macOS Build & Verify
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Swift & macOS environment
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run unit & AVFoundation export tests
+        run: swift test
+
+      - name: Build release .app bundle & verify codesign
+        run: |
+          chmod +x install_mac.sh build_app.sh
+          ./build_app.sh
+          ls -la CozySceneStudio.app/Contents/MacOS/
+          ls -la CozySceneStudio.app/Contents/Resources/
+          codesign --verify --deep --strict CozySceneStudio.app
+
+      - name: Upload CozySceneStudio.app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CozySceneStudio-macOS-App
+          path: CozySceneStudio.app

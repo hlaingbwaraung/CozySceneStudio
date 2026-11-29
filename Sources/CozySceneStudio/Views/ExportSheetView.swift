@@ -1,4 +1,5 @@
 import AppKit
+import CozySceneCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -8,12 +9,28 @@ struct ExportSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedFormat: VideoExporter.ExportFormat = .mp4H264
-    @State private var resolutionPreset: Int = 1 // 0=720p, 1=1080p, 2=4K
+    @State private var resolutionPreset: Int = 1 // 0=720p, 1=1080p, 2=4K, 3=Source Native
     @State private var includeAudio: Bool = true
     @State private var isExporting: Bool = false
     @State private var progress: Double = 0
     @State private var exportedURL: URL?
     @State private var errorMessage: String?
+    @State private var exportTask: Task<Void, Never>?
+
+    private var exportDimensions: (Int, Int) {
+        let aspect = Double(baseImage.width) / Double(max(1, baseImage.height))
+        let targetH: Int
+        switch resolutionPreset {
+        case 0: targetH = 720
+        case 2: targetH = 2160
+        case 3: targetH = baseImage.height
+        default: targetH = 1080
+        }
+        let rawW = Int((Double(targetH) * aspect).rounded())
+        let evenW = max(64, rawW - (rawW % 2))
+        let evenH = max(64, targetH - (targetH % 2))
+        return (evenW, evenH)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -24,7 +41,7 @@ struct ExportSheetView: View {
                 VStack(alignment: .leading) {
                     Text("Export Study Room Video")
                         .font(.headline)
-                    Text("Render animated layers & ambient audio natively via AVFoundation")
+                    Text("Native AVFoundation video & stereo ambient audio export")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -40,9 +57,18 @@ struct ExportSheetView: View {
                     }
                 }
                 Picker("Resolution", selection: $resolutionPreset) {
-                    Text("1280 × 720 (HD)").tag(0)
-                    Text("1920 × 1080 (Full HD)").tag(1)
-                    Text("3840 × 2160 (4K UHD)").tag(2)
+                    Text("720p HD").tag(0)
+                    Text("1080p Full HD").tag(1)
+                    Text("2160p 4K UHD").tag(2)
+                    Text("Source Native (\(baseImage.width)×\(baseImage.height))").tag(3)
+                }
+                HStack {
+                    Text("Output Size")
+                    Spacer()
+                    let dims = exportDimensions
+                    Text("\(dims.0) × \(dims.1)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }
                 Picker("Frame Rate", selection: $project.fps) {
                     Text("24 fps (Cinematic)").tag(24)
@@ -62,9 +88,16 @@ struct ExportSheetView: View {
             if isExporting {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: progress)
-                    Text("Rendering frame-by-frame… \(Int(progress * 100))%")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                    HStack {
+                        Text("Rendering & encoding… \(Int(progress * 100))%")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Cancel Export", role: .destructive) {
+                            exportTask?.cancel()
+                        }
+                        .controlSize(.small)
+                    }
                 }
             }
 
@@ -74,6 +107,7 @@ struct ExportSheetView: View {
                         .foregroundStyle(.green)
                     Text("Exported to \(exportedURL.lastPathComponent)")
                         .font(.caption)
+                        .lineLimit(1)
                     Spacer()
                     Button("Reveal in Finder") {
                         NSWorkspace.shared.activateFileViewerSelecting([exportedURL])
@@ -91,8 +125,12 @@ struct ExportSheetView: View {
 
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }
-                    .disabled(isExporting)
+                Button("Close") {
+                    exportTask?.cancel()
+                    dismiss()
+                }
+                .disabled(isExporting)
+
                 Button("Export Video…") {
                     chooseDestinationAndExport()
                 }
@@ -101,35 +139,38 @@ struct ExportSheetView: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(width: 450)
     }
 
     private func chooseDestinationAndExport() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = "Cozy_Rainy_Night_Study.\(selectedFormat.fileExtension)"
+        let safeName = project.name.replacingOccurrences(of: "/", with: "-")
+        panel.nameFieldStringValue = "\(safeName).\(selectedFormat.fileExtension)"
         panel.allowedContentTypes = selectedFormat == .mp4H264 ? [.mpeg4Movie] : [.quickTimeMovie]
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         var exportProject = project
-        switch resolutionPreset {
-        case 0: exportProject.width = 1280; exportProject.height = 720
-        case 2: exportProject.width = 3840; exportProject.height = 2160
-        default: exportProject.width = 1920; exportProject.height = 1080
-        }
+        let dims = exportDimensions
+        exportProject.width = dims.0
+        exportProject.height = dims.1
 
         isExporting = true
         errorMessage = nil
         exportedURL = nil
         progress = 0
 
-        Task {
+        let format = selectedFormat
+        let audio = includeAudio
+        let image = baseImage
+
+        exportTask = Task.detached(priority: .userInitiated) {
             do {
                 let exporter = VideoExporter()
                 try await exporter.export(
-                    baseImage: baseImage,
+                    baseImage: image,
                     project: exportProject,
-                    format: selectedFormat,
-                    includeAudio: includeAudio,
+                    format: format,
+                    includeAudio: audio,
                     outputURL: url
                 ) { pct in
                     Task { @MainActor in
@@ -139,11 +180,13 @@ struct ExportSheetView: View {
                 await MainActor.run {
                     isExporting = false
                     exportedURL = url
+                    exportTask = nil
                 }
             } catch {
                 await MainActor.run {
                     isExporting = false
                     errorMessage = error.localizedDescription
+                    exportTask = nil
                 }
             }
         }
