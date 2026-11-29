@@ -1,14 +1,15 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
 import SwiftUI
 
-/// Helper for locating and decoding bundled scene artwork reliably in both
-/// SwiftPM builds (`swift run` / `swift test`) and packaged `.app` bundles.
+/// Helper for locating and decoding bundled scene artwork and pixel-exact item masks
+/// reliably in SwiftPM (`swift run` / `swift test`) and packaged `.app` bundles.
 public enum CozySceneResources {
     public static var appVersion: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return "v\(short ?? "1.2.1")"
+        return "v\(short ?? "1.3.0")"
     }
 
     public static var defaultSceneImageURL: URL? {
@@ -26,6 +27,158 @@ public enum CozySceneResources {
     public static func loadDefaultSceneImage() -> CGImage? {
         guard let url = defaultSceneImageURL else { return nil }
         return loadCGImage(from: url)
+    }
+
+    /// Loads a bundled grayscale mask PNG and converts it into a clean `alphaOnly` (A8) CGImage
+    /// so `CGContext.clip(to:mask:)` treats white (255) unambiguously as visible and black (0) as clipped out.
+    public static func loadAlphaMask(named name: String) -> CGImage? {
+        let candidates: [URL?] = [
+            Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Masks"),
+            Bundle.main.url(forResource: name, withExtension: "png"),
+            Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "Masks"),
+            Bundle.module.url(forResource: name, withExtension: "png")
+        ]
+        var sourceCG: CGImage?
+        for case let url? in candidates {
+            if let img = loadCGImage(from: url) {
+                sourceCG = img
+                break
+            }
+        }
+        guard let img = sourceCG else { return nil }
+        return convertGrayscaleToAlphaMask(img)
+    }
+
+    private static func convertGrayscaleToAlphaMask(_ image: CGImage) -> CGImage? {
+        let w = image.width
+        let h = image.height
+        guard w > 0, h > 0 else { return nil }
+
+        // Render grayscale luminance into an 8-bit buffer
+        var grayBytes = [UInt8](repeating: 0, count: w * h)
+        let graySpace = CGColorSpaceCreateDeviceGray()
+        let rendered: Bool = grayBytes.withUnsafeMutableBytes { raw in
+            guard let ptr = raw.baseAddress,
+                  let ctx = CGContext(
+                      data: ptr,
+                      width: w,
+                      height: h,
+                      bitsPerComponent: 8,
+                      bytesPerRow: w,
+                      space: graySpace,
+                      bitmapInfo: CGImageAlphaInfo.none.rawValue
+                  ) else { return false }
+            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard rendered else { return nil }
+
+        // Wrap those exact luminance bytes as an alphaOnly CGImage (255 = opaque keep, 0 = transparent clip)
+        guard let provider = CGDataProvider(data: Data(grayBytes) as CFData) else { return nil }
+        return CGImage(
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bitsPerPixel: 8,
+            bytesPerRow: w,
+            space: graySpace,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: true,
+            intent: .defaultIntent
+        )
+    }
+}
+
+/// Codable & Sendable RGB color used across all editable scene items, text, lights, and overlays.
+public struct RGBColor: Codable, Equatable, Sendable {
+    public var r: Double
+    public var g: Double
+    public var b: Double
+
+    public init(r: Double, g: Double, b: Double) {
+        self.r = max(0, min(1, r))
+        self.g = max(0, min(1, g))
+        self.b = max(0, min(1, b))
+    }
+
+    public init(hex: UInt32) {
+        self.r = Double((hex >> 16) & 0xFF) / 255.0
+        self.g = Double((hex >> 8) & 0xFF) / 255.0
+        self.b = Double(hex & 0xFF) / 255.0
+    }
+
+    public func cgColor(alpha: Double = 1.0) -> CGColor {
+        CGColor(red: r, green: g, blue: b, alpha: max(0, min(1, alpha)))
+    }
+
+    public var swiftUIColor: Color {
+        Color(red: r, green: g, blue: b)
+    }
+
+    public init(swiftUIColor: Color) {
+        let ns = NSColor(swiftUIColor).usingColorSpace(.sRGB) ?? NSColor.white
+        self.r = Double(ns.redComponent)
+        self.g = Double(ns.greenComponent)
+        self.b = Double(ns.blueComponent)
+    }
+
+    public var hexString: String {
+        String(format: "#%02X%02X%02X", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))
+    }
+}
+
+/// Color customization settings for any recolorable item in the study room.
+public struct ItemColorEdit: Codable, Equatable, Sendable {
+    public var enabled: Bool
+    public var color: RGBColor
+    public var strength: Double // 0...1
+
+    public init(enabled: Bool = false, color: RGBColor, strength: Double = 0.78) {
+        self.enabled = enabled
+        self.color = color
+        self.strength = max(0, min(1, strength))
+    }
+}
+
+/// Identifies each clickable/recolorable physical room object.
+public enum RoomItemKind: String, CaseIterable, Identifiable, Sendable {
+    case bedding = "Bed & Pillow"
+    case teddy = "Teddy Bear"
+    case sweater = "Girl's Sweater"
+    case chair = "Study Chair"
+    case curtains = "Curtains"
+    case wall = "Wall Paint"
+    case desk = "Desk Wood"
+    case mug = "Pink Mug"
+
+    public var id: String { rawValue }
+
+    public var icon: String {
+        switch self {
+        case .bedding: return "bed.double.fill"
+        case .teddy: return "teddybear.fill"
+        case .sweater: return "tshirt.fill"
+        case .chair: return "chair.lounge.fill"
+        case .curtains: return "curtains.open"
+        case .wall: return "paintbrush.fill"
+        case .desk: return "table.furniture.fill"
+        case .mug: return "cup.and.saucer.fill"
+        }
+    }
+
+    public var hotspot: CGPoint {
+        switch self {
+        case .bedding: return CGPoint(x: 0.11, y: 0.70)
+        case .teddy: return CGPoint(x: 0.165, y: 0.53)
+        case .sweater: return CGPoint(x: 0.42, y: 0.65)
+        case .chair: return CGPoint(x: 0.30, y: 0.72)
+        case .curtains: return CGPoint(x: 0.96, y: 0.24)
+        case .wall: return CGPoint(x: 0.09, y: 0.26)
+        case .desk: return CGPoint(x: 0.86, y: 0.80)
+        case .mug: return CGPoint(x: 0.78, y: 0.69)
+        }
     }
 }
 
@@ -72,7 +225,7 @@ public struct SubtitleCue: Codable, Equatable, Identifiable, Sendable {
 }
 
 /// Represents every editable scene detail tailored to Cozy_Rainy_Night_Study_Room.png
-/// with tightly synchronized Voice, Scene, and Subtitle tracks.
+/// with per-item Color & Text editing, pixel-exact Window Rain masking, and locked Voice/Subtitles.
 public struct SceneProject: Codable, Equatable, Sendable {
     public var name: String = "Cozy Rainy Night Study"
     public var duration: Double = 20.0
@@ -81,95 +234,129 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var height: Int = 1080
     public var loopSeamless: Bool = true
 
-    // MARK: - Window Rain & Storm
-    public var rainEnabled: Bool = true
-    public var rainIntensity: Double = 0.72       // 0...1
-    public var rainSpeed: Double = 1.0            // 0.3...2.2
-    public var rainWindAngle: Double = -0.14      // radians tilt
-    public var glassDropsEnabled: Bool = true
-    public var glassDropsDensity: Double = 0.65   // 0...1
-    public var glassMist: Double = 0.18           // 0...1 condensation
-    public var lightningEnabled: Bool = true
-    public var lightningFrequency: Double = 0.28  // 0...1
+    // MARK: - Per-Item Room Color Editors
+    public var beddingEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xF472B6), strength: 0.80)
+    public var teddyEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xFDE68A), strength: 0.72)
+    public var sweaterEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x86EFAC), strength: 0.76)
+    public var chairEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x93C5FD), strength: 0.72)
+    public var curtainsEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xC4B5FD), strength: 0.75)
+    public var wallEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xFED7AA), strength: 0.68)
+    public var deskEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xB45309), strength: 0.65)
+    public var mugEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x38BDF8), strength: 0.85)
 
-    // MARK: - Room Lighting & Glows
+    // MARK: - Window Rain & Storm (Masked Strictly Outside Window Glass!)
+    public var rainEnabled: Bool = true
+    public var rainIntensity: Double = 0.72
+    public var rainSpeed: Double = 1.0
+    public var rainWindAngle: Double = -0.14
+    public var rainColor: RGBColor = RGBColor(hex: 0xC2E4FF)
+    public var skyTintColor: RGBColor = RGBColor(hex: 0x103082)
+    public var glassDropsEnabled: Bool = true
+    public var glassDropsDensity: Double = 0.65
+    public var glassMist: Double = 0.18
+    public var lightningEnabled: Bool = true
+    public var lightningFrequency: Double = 0.28
+
+    // MARK: - Room Lighting & Glows (Custom Lamp Colors!)
     public var deskLampEnabled: Bool = true
-    public var deskLampIntensity: Double = 0.72   // 0...1
-    public var deskLampWarmth: Double = 0.75      // 0...1 (cool white -> warm amber)
-    public var deskLampFlicker: Double = 0.14     // 0...1 subtle organic breathing
+    public var deskLampIntensity: Double = 0.72
+    public var deskLampWarmth: Double = 0.75
+    public var deskLampCustomColorEnabled: Bool = false
+    public var deskLampColor: RGBColor = RGBColor(hex: 0xFFCC78)
+    public var deskLampFlicker: Double = 0.14
 
     public var bunnyLampEnabled: Bool = true
-    public var bunnyLampPulse: Double = 0.68      // 0...1
-    public var bunnyLampSpeed: Double = 1.0       // 0.3...2.5
+    public var bunnyLampPulse: Double = 0.68
+    public var bunnyLampSpeed: Double = 1.0
+    public var bunnyLampColor: RGBColor = RGBColor(hex: 0xFFE885)
 
     public var apartmentLightsEnabled: Bool = true
-    public var apartmentLightsActivity: Double = 0.65 // 0...1
+    public var apartmentLightsActivity: Double = 0.65
+    public var apartmentLightsColor: RGBColor = RGBColor(hex: 0xFFD475)
 
-    // MARK: - Cozy Object Details
+    // MARK: - Mug Steam & Custom Mug Text
     public var mugSteamEnabled: Bool = true
-    public var mugSteamDensity: Double = 0.76     // 0...1
-    public var mugSteamSpeed: Double = 1.0        // 0.4...2.0
+    public var mugSteamDensity: Double = 0.76
+    public var mugSteamSpeed: Double = 1.0
+    public var mugSteamColor: RGBColor = RGBColor(hex: 0xFFF5F0)
+    public var mugCustomTextEnabled: Bool = false
+    public var mugText: String = "COZY"
+    public var mugTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
 
+    // MARK: - Laptop Screen (Custom Code Text + Colors!)
     public var laptopAnimEnabled: Bool = true
-    public var laptopScrollSpeed: Double = 0.68   // 0...1.5
-    public var laptopScreenGlow: Double = 0.60    // 0...1
+    public var laptopScrollSpeed: Double = 0.68
+    public var laptopScreenGlow: Double = 0.60
+    public var laptopCodeColor: RGBColor = RGBColor(hex: 0x73C7FF)
+    public var laptopCustomTextEnabled: Bool = false
+    public var laptopBgColor: RGBColor = RGBColor(hex: 0x161E34)
+    public var laptopCustomText: String = "import CozyScene\n// Late Night Focus\nlet mood = \"Rainy\"\nstudy(hours: 2)\nachieveDreams()"
 
+    // MARK: - Dust & Bokeh
     public var dustMotesEnabled: Bool = true
-    public var dustMotesDensity: Double = 0.58    // 0...1
+    public var dustMotesDensity: Double = 0.58
+    public var dustMotesColor: RGBColor = RGBColor(hex: 0xFFEBB2)
 
-    // MARK: - Wall Poster Text Editor
+    // MARK: - Wall Poster Text & Color Editor
     public var customPosterEnabled: Bool = false
     public var posterLine1: String = "Dream Big"
     public var posterLine2: String = "Study Hard"
     public var posterLine3: String = "Achieve More"
     public var posterSymbol: String = "♡"
+    public var posterBgColor: RGBColor = RGBColor(hex: 0xEFE0DE)
+    public var posterTextColor: RGBColor = RGBColor(hex: 0x2B2438)
 
     // MARK: - Synced Subtitles & Voice Narration
     public var subtitlesEnabled: Bool = true
-    public var subtitleFontSize: Double = 24.0    // 16...40 (at 1024px baseline)
-    public var subtitleYPosition: Double = 0.89   // 0.72...0.95
-    public var subtitleBgOpacity: Double = 0.72   // 0...1
+    public var subtitleFontSize: Double = 24.0
+    public var subtitleYPosition: Double = 0.89
+    public var subtitleBgOpacity: Double = 0.72
     public var subtitleHighlightWord: Bool = true
+    public var subtitleTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
+    public var subtitleHighlightColor: RGBColor = RGBColor(hex: 0xFDE047)
+    public var subtitleBgColor: RGBColor = RGBColor(hex: 0x0A0C18)
     public var subtitles: [SubtitleCue] = SubtitleCue.defaultCozyCues
 
     public var voiceEnabled: Bool = true
-    public var voiceName: String = ""             // "" = system default macOS voice
-    public var voiceRate: Double = 165.0          // 110...230 WPM
-    public var voiceVolume: Double = 0.92         // 0...1
-    public var customAudioOffset: Double = 0.0    // -5.0...5.0 seconds fine sync trim
-    public var audioDucking: Double = 0.48        // 0...0.85 auto-duck ambience during voice
+    public var voiceName: String = ""
+    public var voiceRate: Double = 165.0
+    public var voiceVolume: Double = 0.92
+    public var customAudioOffset: Double = 0.0
+    public var audioDucking: Double = 0.48
 
     // MARK: - Camera & Motion
     public var cameraEnabled: Bool = true
-    public var cameraZoomAmount: Double = 0.035   // 0...0.12
-    public var cameraPanX: Double = 0.012         // -0.05...0.05
-    public var cameraPanY: Double = 0.008         // -0.05...0.05
+    public var cameraZoomAmount: Double = 0.035
+    public var cameraPanX: Double = 0.012
+    public var cameraPanY: Double = 0.008
 
     // MARK: - Color Grading & Film Look
-    public var brightness: Double = 0.0           // -0.3...0.3
-    public var contrast: Double = 1.05            // 0.7...1.5
-    public var saturation: Double = 1.08          // 0.4...1.6
-    public var warmth: Double = 0.08              // -0.3...0.3
-    public var nightBlueBoost: Double = 0.16      // 0...0.5
-    public var vignette: Double = 0.32            // 0...0.85
-    public var filmGrain: Double = 0.14           // 0...0.5
-    public var bloomStrength: Double = 0.36       // 0...1.0
-    public var lofiScanlines: Double = 0.0        // 0...0.4
+    public var brightness: Double = 0.0
+    public var contrast: Double = 1.05
+    public var saturation: Double = 1.08
+    public var warmth: Double = 0.08
+    public var nightBlueBoost: Double = 0.16
+    public var vignette: Double = 0.32
+    public var filmGrain: Double = 0.14
+    public var bloomStrength: Double = 0.36
+    public var lofiScanlines: Double = 0.0
 
     // MARK: - Study Video Overlay
     public var overlayEnabled: Bool = false
     public var overlayTitle: String = "Late Night Study Session"
     public var overlaySubtitle: String = "Cozy Rainy Ambience"
+    public var overlayAccentColor: RGBColor = RGBColor(hex: 0x38BDF8)
+    public var overlayTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
     public var showLiveTimer: Bool = true
     public var timerStartMinutes: Int = 25
 
     // MARK: - Audio Ambience Mix
-    public var audioRainVolume: Double = 0.62     // 0...1
-    public var audioThunderVolume: Double = 0.35  // 0...1
-    public var audioVinylVolume: Double = 0.20    // 0...1
-    public var audioPadVolume: Double = 0.22      // 0...1
+    public var audioRainVolume: Double = 0.62
+    public var audioThunderVolume: Double = 0.35
+    public var audioVinylVolume: Double = 0.20
+    public var audioPadVolume: Double = 0.22
 
-    // MARK: - Timeline Track Active Ranges (normalized 0...1 of project duration)
+    // MARK: - Timeline Track Active Ranges
     public var trackRanges: [String: TrackRange] = [
         "voice": TrackRange(start: 0.0, end: 1.0, muted: false),
         "subtitles": TrackRange(start: 0.0, end: 1.0, muted: false),
@@ -184,7 +371,32 @@ public struct SceneProject: Codable, Equatable, Sendable {
 
     public init() {}
 
-    /// Returns a smooth [0, 1] fade envelope for a track at normalized clip time `u`.
+    public func itemEdit(for kind: RoomItemKind) -> ItemColorEdit {
+        switch kind {
+        case .bedding: return beddingEdit
+        case .teddy: return teddyEdit
+        case .sweater: return sweaterEdit
+        case .chair: return chairEdit
+        case .curtains: return curtainsEdit
+        case .wall: return wallEdit
+        case .desk: return deskEdit
+        case .mug: return mugEdit
+        }
+    }
+
+    public mutating func setItemEdit(_ edit: ItemColorEdit, for kind: RoomItemKind) {
+        switch kind {
+        case .bedding: beddingEdit = edit
+        case .teddy: teddyEdit = edit
+        case .sweater: sweaterEdit = edit
+        case .chair: chairEdit = edit
+        case .curtains: curtainsEdit = edit
+        case .wall: wallEdit = edit
+        case .desk: deskEdit = edit
+        case .mug: mugEdit = edit
+        }
+    }
+
     public func trackEnvelope(_ id: String, normalizedTime u: Double) -> Double {
         guard let range = trackRanges[id] else { return 1.0 }
         guard !range.muted, u >= range.start, u <= range.end else { return 0.0 }
@@ -203,22 +415,32 @@ public struct SceneProject: Codable, Equatable, Sendable {
         trackEnvelope(id, normalizedTime: u) > 0.001
     }
 
-    /// Returns the currently active subtitle cue at master timeline timestamp `time` (seconds).
     public func activeSubtitle(at time: Double) -> SubtitleCue? {
         guard subtitlesEnabled else { return nil }
         return subtitles.first { time >= $0.startTime && time <= $0.endTime }
     }
 
-    /// Resets only the properties belonging to a single inspector section.
     public mutating func resetSection(_ section: DetailSection) {
         let def = SceneProject()
         switch section {
+        case .roomItems:
+            beddingEdit = def.beddingEdit
+            teddyEdit = def.teddyEdit
+            sweaterEdit = def.sweaterEdit
+            chairEdit = def.chairEdit
+            curtainsEdit = def.curtainsEdit
+            wallEdit = def.wallEdit
+            deskEdit = def.deskEdit
+            mugEdit = def.mugEdit
         case .subtitles:
             subtitlesEnabled = def.subtitlesEnabled
             subtitleFontSize = def.subtitleFontSize
             subtitleYPosition = def.subtitleYPosition
             subtitleBgOpacity = def.subtitleBgOpacity
             subtitleHighlightWord = def.subtitleHighlightWord
+            subtitleTextColor = def.subtitleTextColor
+            subtitleHighlightColor = def.subtitleHighlightColor
+            subtitleBgColor = def.subtitleBgColor
             subtitles = SubtitleCue.defaultCozyCues
             voiceEnabled = def.voiceEnabled
             voiceName = def.voiceName
@@ -231,6 +453,8 @@ public struct SceneProject: Codable, Equatable, Sendable {
             rainIntensity = def.rainIntensity
             rainSpeed = def.rainSpeed
             rainWindAngle = def.rainWindAngle
+            rainColor = def.rainColor
+            skyTintColor = def.skyTintColor
             glassDropsEnabled = def.glassDropsEnabled
             glassDropsDensity = def.glassDropsDensity
             glassMist = def.glassMist
@@ -240,30 +464,46 @@ public struct SceneProject: Codable, Equatable, Sendable {
             deskLampEnabled = def.deskLampEnabled
             deskLampIntensity = def.deskLampIntensity
             deskLampWarmth = def.deskLampWarmth
+            deskLampCustomColorEnabled = def.deskLampCustomColorEnabled
+            deskLampColor = def.deskLampColor
             deskLampFlicker = def.deskLampFlicker
             bunnyLampEnabled = def.bunnyLampEnabled
             bunnyLampPulse = def.bunnyLampPulse
             bunnyLampSpeed = def.bunnyLampSpeed
+            bunnyLampColor = def.bunnyLampColor
         case .steam:
+            mugEdit = def.mugEdit
             mugSteamEnabled = def.mugSteamEnabled
             mugSteamDensity = def.mugSteamDensity
             mugSteamSpeed = def.mugSteamSpeed
+            mugSteamColor = def.mugSteamColor
+            mugCustomTextEnabled = def.mugCustomTextEnabled
+            mugText = def.mugText
+            mugTextColor = def.mugTextColor
         case .laptop:
             laptopAnimEnabled = def.laptopAnimEnabled
             laptopScrollSpeed = def.laptopScrollSpeed
             laptopScreenGlow = def.laptopScreenGlow
+            laptopCodeColor = def.laptopCodeColor
+            laptopCustomTextEnabled = def.laptopCustomTextEnabled
+            laptopBgColor = def.laptopBgColor
+            laptopCustomText = def.laptopCustomText
         case .poster:
             customPosterEnabled = def.customPosterEnabled
             posterLine1 = def.posterLine1
             posterLine2 = def.posterLine2
             posterLine3 = def.posterLine3
             posterSymbol = def.posterSymbol
+            posterBgColor = def.posterBgColor
+            posterTextColor = def.posterTextColor
         case .city:
             apartmentLightsEnabled = def.apartmentLightsEnabled
             apartmentLightsActivity = def.apartmentLightsActivity
+            apartmentLightsColor = def.apartmentLightsColor
         case .particles:
             dustMotesEnabled = def.dustMotesEnabled
             dustMotesDensity = def.dustMotesDensity
+            dustMotesColor = def.dustMotesColor
         case .camera:
             cameraEnabled = def.cameraEnabled
             loopSeamless = def.loopSeamless
@@ -284,6 +524,8 @@ public struct SceneProject: Codable, Equatable, Sendable {
             overlayEnabled = def.overlayEnabled
             overlayTitle = def.overlayTitle
             overlaySubtitle = def.overlaySubtitle
+            overlayAccentColor = def.overlayAccentColor
+            overlayTextColor = def.overlayTextColor
             showLiveTimer = def.showLiveTimer
             timerStartMinutes = def.timerStartMinutes
         case .audio:
@@ -309,10 +551,11 @@ public struct TrackRange: Codable, Equatable, Sendable {
 }
 
 public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
+    case roomItems = "Room Items"
     case subtitles = "Voice & Subs"
     case rain = "Window Rain"
     case lighting = "Lamps & Glow"
-    case steam = "Mug Steam"
+    case steam = "Mug & Steam"
     case laptop = "Laptop Screen"
     case poster = "Wall Poster"
     case city = "City Windows"
@@ -326,6 +569,7 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
 
     public var icon: String {
         switch self {
+        case .roomItems: return "paintpalette.fill"
         case .subtitles: return "captions.bubble.fill"
         case .rain: return "cloud.rain.fill"
         case .lighting: return "lamp.desk.fill"
@@ -335,7 +579,7 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
         case .city: return "building.2.fill"
         case .particles: return "sparkles"
         case .camera: return "video.fill"
-        case .color: return "paintpalette.fill"
+        case .color: return "slider.horizontal.3"
         case .overlay: return "timer"
         case .audio: return "waveform"
         }
@@ -343,6 +587,7 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
 
     public var accentColor: Color {
         switch self {
+        case .roomItems: return .pink
         case .subtitles: return .yellow
         case .rain: return .cyan
         case .lighting: return .orange
@@ -352,18 +597,17 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
         case .city: return .mint
         case .particles: return .teal
         case .camera: return .blue
-        case .color: return .pink
+        case .color: return .cyan
         case .overlay: return .green
         case .audio: return .red
         }
     }
 
-    /// Optional normalized hotspot coordinate calibrated to Cozy_Rainy_Night_Study_Room.png
     public var hotspot: CGPoint? {
         switch self {
         case .rain: return CGPoint(x: 0.65, y: 0.16)
         case .lighting: return CGPoint(x: 0.59, y: 0.32)
-        case .steam: return CGPoint(x: 0.774, y: 0.61)
+        case .steam: return CGPoint(x: 0.78, y: 0.68)
         case .laptop: return CGPoint(x: 0.73, y: 0.58)
         case .poster: return CGPoint(x: 0.225, y: 0.21)
         case .city: return CGPoint(x: 0.835, y: 0.285)

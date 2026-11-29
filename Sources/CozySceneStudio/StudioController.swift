@@ -17,7 +17,8 @@ final class StudioController: ObservableObject {
     }
     @Published var baseImage: CGImage?
     @Published var previewFrame: CGImage?
-    @Published var selectedSection: DetailSection = .subtitles
+    @Published var selectedSection: DetailSection = .roomItems
+    @Published var selectedRoomItem: RoomItemKind = .sweater
     @Published var isPlaying: Bool = true {
         didSet {
             lastTick = .now

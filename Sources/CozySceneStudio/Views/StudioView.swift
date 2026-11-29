@@ -145,11 +145,13 @@ struct StudioView: View {
     private func isSectionEnabled(_ section: DetailSection) -> Bool {
         let p = controller.project
         switch section {
+        case .roomItems:
+            return RoomItemKind.allCases.contains { p.itemEdit(for: $0).enabled }
         case .subtitles: return p.subtitlesEnabled || p.voiceEnabled
         case .rain: return p.rainEnabled
         case .lighting: return p.deskLampEnabled || p.bunnyLampEnabled
-        case .steam: return p.mugSteamEnabled
-        case .laptop: return p.laptopAnimEnabled
+        case .steam: return p.mugSteamEnabled || p.mugEdit.enabled || p.mugCustomTextEnabled
+        case .laptop: return p.laptopAnimEnabled || p.laptopCustomTextEnabled
         case .poster: return p.customPosterEnabled
         case .city: return p.apartmentLightsEnabled
         case .particles: return p.dustMotesEnabled
@@ -180,7 +182,6 @@ struct StudioView: View {
                         if controller.showHotspots {
                             ForEach(DetailSection.allCases) { section in
                                 if let norm = section.hotspot {
-                                    // Transform hotspot pin by exact live camera zoom/pan so pins stay glued to scene objects!
                                     let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
                                         norm,
                                         project: controller.project,
@@ -192,6 +193,20 @@ struct StudioView: View {
                                             y: fitted.minY + mapped.y * fitted.height
                                         )
                                 }
+                            }
+
+                            // Clickable Room Item Color Pins (Bed, Teddy, Sweater, Chair, Curtains, Wall, Desk)
+                            ForEach(RoomItemKind.allCases.filter { $0 != .mug }) { item in
+                                let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
+                                    item.hotspot,
+                                    project: controller.project,
+                                    time: controller.currentTime
+                                )
+                                roomItemPin(for: item)
+                                    .position(
+                                        x: fitted.minX + mapped.x * fitted.width,
+                                        y: fitted.minY + mapped.y * fitted.height
+                                    )
                             }
                         }
                     }
@@ -220,6 +235,36 @@ struct StudioView: View {
                 .transition(.opacity)
             }
         }
+    }
+
+    private func roomItemPin(for item: RoomItemKind) -> some View {
+        let isSelected = controller.selectedSection == .roomItems && controller.selectedRoomItem == item
+        let edit = controller.project.itemEdit(for: item)
+        let fillCol: Color = isSelected ? .pink : (edit.enabled ? edit.color.swiftUIColor.opacity(0.85) : Color.black.opacity(0.62))
+        return Button {
+            controller.selectedSection = .roomItems
+            controller.selectedRoomItem = item
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 10, weight: .bold))
+                if isSelected {
+                    Text(item.rawValue)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .padding(.horizontal, isSelected ? 8 : 6)
+            .padding(.vertical, 5)
+            .foregroundStyle(.white)
+            .background(
+                Capsule()
+                    .fill(fillCol)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.75), lineWidth: 1))
+            )
+            .shadow(radius: 4)
+        }
+        .buttonStyle(.plain)
+        .help("Edit \(item.rawValue) Color")
     }
 
     private func hotspotPin(for section: DetailSection) -> some View {

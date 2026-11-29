@@ -37,8 +37,11 @@ mkdir -p "${APP_BUNDLE}/Contents/Resources"
 
 cp "${BUILD_DIR}/${APP_NAME}" "${APP_BUNDLE}/Contents/MacOS/${APP_NAME}"
 
-# Copy default scene image & SwiftPM resource bundles
+# Copy default scene image, pixel-exact item masks & SwiftPM resource bundles
 cp "Sources/CozySceneCore/Resources/Cozy_Rainy_Night_Study_Room.png" "${APP_BUNDLE}/Contents/Resources/"
+if [ -d "Sources/CozySceneCore/Resources/Masks" ]; then
+  cp -R "Sources/CozySceneCore/Resources/Masks" "${APP_BUNDLE}/Contents/Resources/"
+fi
 for bundle in "${BUILD_DIR}"/*.bundle; do
   if [ -d "${bundle}" ]; then
     cp -R "${bundle}" "${APP_BUNDLE}/Contents/Resources/"
@@ -83,9 +86,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.1</string>
+    <string>1.3.0</string>
     <key>CFBundleVersion</key>
-    <string>4</string>
+    <string>5</string>
 ${ICON_PLIST_ENTRY}
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
