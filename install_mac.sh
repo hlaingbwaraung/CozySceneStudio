@@ -111,14 +111,22 @@ if [[ "${SKIP_INSTALL:-0}" == "1" ]]; then
 fi
 
 echo "3/4 Installing to ${INSTALL_DEST}..."
+# Quit any currently running older instance so macOS launches the newly installed version
+osascript -e "tell application \"${DISPLAY_NAME}\" to quit" >/dev/null 2>&1 || true
+pkill -x "${APP_NAME}" >/dev/null 2>&1 || true
+sleep 0.6
+
+LEGACY_DEST="/Applications/${APP_NAME}.app"
 if [ -w "/Applications" ]; then
-  rm -rf "${INSTALL_DEST}"
+  rm -rf "${INSTALL_DEST}" "${LEGACY_DEST}"
   cp -R "${APP_BUNDLE}" "${INSTALL_DEST}"
+  xattr -cr "${INSTALL_DEST}" >/dev/null 2>&1 || true
 else
-  sudo rm -rf "${INSTALL_DEST}"
+  sudo rm -rf "${INSTALL_DEST}" "${LEGACY_DEST}"
   sudo cp -R "${APP_BUNDLE}" "${INSTALL_DEST}"
+  sudo xattr -cr "${INSTALL_DEST}" >/dev/null 2>&1 || true
 fi
 
-echo "4/4 Launching ${DISPLAY_NAME}..."
-open "${INSTALL_DEST}"
+echo "4/4 Launching ${DISPLAY_NAME} v1.3.0..."
+open -n "${INSTALL_DEST}"
 echo "Installed successfully at: ${INSTALL_DEST}"
