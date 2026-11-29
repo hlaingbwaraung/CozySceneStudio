@@ -29,8 +29,9 @@ public enum CozySceneResources {
         return loadCGImage(from: url)
     }
 
-    /// Loads a bundled grayscale mask PNG and converts it into a clean `alphaOnly` (A8) CGImage
-    /// so `CGContext.clip(to:mask:)` treats white (255) unambiguously as visible and black (0) as clipped out.
+    /// Loads a bundled grayscale mask PNG and normalizes it into an 8-bit `DeviceGray` (no-alpha) `CGImage`,
+    /// the exact format required by CoreGraphics `CGContext.clip(to:mask:)` where white (255) allows
+    /// drawing, black (0) clips completely out, and intermediate grays provide smooth anti-aliased edges.
     public static func loadAlphaMask(named name: String) -> CGImage? {
         let candidates: [URL?] = [
             Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Masks"),
@@ -46,48 +47,27 @@ public enum CozySceneResources {
             }
         }
         guard let img = sourceCG else { return nil }
-        return convertGrayscaleToAlphaMask(img)
+        return convertToDeviceGrayMask(img)
     }
 
-    private static func convertGrayscaleToAlphaMask(_ image: CGImage) -> CGImage? {
+    private static func convertToDeviceGrayMask(_ image: CGImage) -> CGImage? {
         let w = image.width
         let h = image.height
         guard w > 0, h > 0 else { return nil }
 
-        // Render grayscale luminance into an 8-bit buffer
-        var grayBytes = [UInt8](repeating: 0, count: w * h)
         let graySpace = CGColorSpaceCreateDeviceGray()
-        let rendered: Bool = grayBytes.withUnsafeMutableBytes { raw in
-            guard let ptr = raw.baseAddress,
-                  let ctx = CGContext(
-                      data: ptr,
-                      width: w,
-                      height: h,
-                      bitsPerComponent: 8,
-                      bytesPerRow: w,
-                      space: graySpace,
-                      bitmapInfo: CGImageAlphaInfo.none.rawValue
-                  ) else { return false }
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-            return true
-        }
-        guard rendered else { return nil }
-
-        // Wrap those exact luminance bytes as an alphaOnly CGImage (255 = opaque keep, 0 = transparent clip)
-        guard let provider = CGDataProvider(data: Data(grayBytes) as CFData) else { return nil }
-        return CGImage(
+        guard let ctx = CGContext(
+            data: nil,
             width: w,
             height: h,
             bitsPerComponent: 8,
-            bitsPerPixel: 8,
             bytesPerRow: w,
             space: graySpace,
-            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue),
-            provider: provider,
-            decode: nil,
-            shouldInterpolate: true,
-            intent: .defaultIntent
-        )
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return nil }
+
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage()
     }
 }
 

@@ -1,18 +1,19 @@
-# CozyScene Studio (macOS Video Maker)
+# CozyScene Studio v1.3.0 (macOS Video Maker)
 
 A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically calibrated to animate and edit every detail of `Cozy_Rainy_Night_Study_Room.png` (and any custom room artwork).
 
 ## Scene-Specific Editable Details
-- **Window Rain & Storm** — Masked strictly behind the window frames, curtains, desk lamp, bunny lamp, plant pot, and laptop bezel. Control rain intensity, fall speed, wind tilt, sliding glass droplets, condensation mist, and sheet lightning flashes.
-- **Lamps & Warm Glow** — Desk lamp brightness, color warmth, organic flicker, plus pulsing glow for the bunny nightlight.
-- **Distant Apartment Windows** — Independent warm amber windows outside in the rain gently flickering and turning on/off.
-- **Pink Bunny Mug Steam** — Soft curling vapor wisps rising naturally from the mug rim.
-- **Laptop Screen** — Animated scrolling syntax-colored code lines, blinking cursor, and cool screen spill on the desk.
-- **Editable Wall Poster** — Replace *"Dream Big / Study Hard / Achieve More ♡"* directly on the wall in matching lighting.
-- **Floating Dust Motes & Bokeh** — Warm illuminated dust particles drifting in the desk lamp light.
+- **Per-Item Room Color & Text Editing** — Click any item right on the live canvas or in the **Room Items** inspector to recolor **Bed & Pillow**, **Teddy Bear**, **Girl's Sweater**, **Study Chair**, **Curtains**, **Wall Paint**, **Desk Wood**, and **Pink Mug** using pixel-exact masks that preserve shading, folds, and gingham checks. Add custom printed text & colors on the **Pink Mug**, custom scrolling text & colors on the **Laptop Screen**, custom **Wall Poster** lines/background/ink colors, and custom colors for every light, particle, overlay, and subtitle.
+- **Pixel-Exact Window Rain & Storm (Zero Rain in Room)** — Rendered into an offscreen buffer clipped strictly to a pixel-exact `mask_window_glass.png` so zero rain drops or streaks ever leak onto the potted plant, colored pencils, bunny lamp, desk lamp, laptop bezel, curtains, or desk. Customize rain color, night sky tint, intensity, speed, wind tilt, glass droplets, mist, and lightning flashes.
+- **Lamps & Warm Glow** — Desk lamp brightness, custom RGB color or warmth slider, organic flicker, plus custom-colored pulsing glow for the bunny nightlight.
+- **Distant Apartment Windows** — Independent custom-colored apartment windows outside in the rain gently flickering and turning on/off strictly inside the window glass mask.
+- **Pink Bunny Mug Text & Steam** — Custom mug text & ink color plus custom-colored curling vapor wisps rising naturally from the mug rim.
+- **Laptop Screen** — Animated scrolling syntax-colored code or your own custom multi-line text, custom screen background & text color, blinking cursor, and matching screen spill on the desk.
+- **Editable Wall Poster** — Replace *"Dream Big / Study Hard / Achieve More ♡"* directly on the wall with custom poster background & ink colors in matching perspective.
+- **Floating Dust Motes & Bokeh** — Custom-colored warm illuminated dust particles drifting in the desk lamp light.
 - **Camera Motion & Color Grade** — Breathing zoom, seamless looping Ken Burns drift, 5 mood presets, soft bloom, vignette, film grain, and lo-fi scanlines.
-- **Study Video Overlay** — Optional Lo-Fi title & live Pomodoro countdown timer badge.
-- **Synced Voice Narration & Timed Subtitles** — Edit timed subtitle cues, import/export `.srt` files, auto-generate macOS spoken voice narration aligned to exact spoken durations (with automatic silence trimming & ambience auto-ducking), or import your own MP3/M4A/WAV voiceover locked to the master timeline with live waveform preview.
+- **Study Video Overlay** — Optional Lo-Fi title & live Pomodoro countdown timer badge with customizable text & accent colors positioned cleanly clear of both the wall poster and subtitles.
+- **Synced Voice Narration & Timed Subtitles** — Edit timed subtitle cues with custom text, highlight, and backdrop colors, import/export `.srt` files, auto-generate macOS spoken voice narration aligned to exact spoken durations (with automatic silence trimming & ambience auto-ducking), or import your own MP3/M4A/WAV voiceover locked to the master timeline with live waveform preview.
 - **Procedural Audio Ambience** — Built-in `AVAudioEngine` stereo rain on glass, lightning-synced rolling thunder, vinyl crackle, and warm lo-fi pad—locked 1:1 to play/pause, scrubbing, and timeline track mute/trim, and muxed directly into exported videos.
 - **Native Video Export** — Export 720p / 1080p / 4K at 24/30/60 fps to `.mp4` (H.264) or `.mov` (HEVC) with interleaved AAC stereo audio, burned-in synced subtitles, and optional matching `.srt` file via `AVAssetWriter`.
 

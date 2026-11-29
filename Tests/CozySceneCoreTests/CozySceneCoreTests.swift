@@ -79,6 +79,7 @@ final class CozySceneCoreTests: XCTestCase {
         baseProj.bloomStrength = 0
         baseProj.lofiScanlines = 0
         baseProj.rainEnabled = false
+        baseProj.lightningEnabled = false
 
         var rainProj = baseProj
         rainProj.rainEnabled = true
@@ -111,8 +112,6 @@ final class CozySceneCoreTests: XCTestCase {
         XCTAssertGreaterThan(skyRightDiff, 20, "Right window glass should show rain & lightning")
 
         // 2. Pixels INSIDE the room (including foreground objects overlapping window!) MUST have ZERO rain!
-        // Note: lightning ambient spill is disabled here because deskLamp/bunnyLamp are off — wait: lightning spill
-        // runs in drawRoomLighting when lightning > 0.02, so disable lightning to verify pure rain mask = 0 delta!
         rainProj.lightningEnabled = false
         let rainOnlyFrame = try XCTUnwrap(renderer.renderFrame(baseImage: base, project: rainProj, time: 2.245, size: size))
         let rainOnlyBytes = rgbaBytes(of: rainOnlyFrame)
@@ -145,6 +144,7 @@ final class CozySceneCoreTests: XCTestCase {
         var baseProj = SceneProject()
         baseProj.cameraEnabled = false
         baseProj.rainEnabled = false
+        baseProj.lightningEnabled = false
         baseProj.deskLampEnabled = false
         baseProj.bunnyLampEnabled = false
         baseProj.apartmentLightsEnabled = false
@@ -183,6 +183,9 @@ final class CozySceneCoreTests: XCTestCase {
         // Mug pixel changed significantly
         XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.752, ny: 0.69),
                                        rgbAt(bytes: edited, width: w, height: h, nx: 0.752, ny: 0.69)), 25)
+        // Bed comforter purple check changed significantly
+        XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.12, ny: 0.70),
+                                       rgbAt(bytes: edited, width: w, height: h, nx: 0.12, ny: 0.70)), 25)
         // Untouched sky pixel outside edited items stays identical
         XCTAssertEqual(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.82, ny: 0.14),
                                  rgbAt(bytes: edited, width: w, height: h, nx: 0.82, ny: 0.14)), 0)

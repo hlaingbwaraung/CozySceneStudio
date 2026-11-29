@@ -270,7 +270,7 @@ public final class SceneRenderer: @unchecked Sendable {
 
         // 6. Pixel-Exact Masked Window Rain, Glass Droplets, Mist & Lightning (ZERO RAIN IN ROOM!)
         let rainEnv = project.trackEnvelope("rain", normalizedTime: u)
-        let lightning = rainEnv > 0.001 ? Self.lightningIntensity(at: clampedTime, project: project) * rainEnv : 0
+        let lightning = (project.rainEnabled && rainEnv > 0.001) ? Self.lightningIntensity(at: clampedTime, project: project) * rainEnv : 0
         if project.rainEnabled && rainEnv > 0.001 {
             drawWindowRainAndStorm(
                 in: ctx,
@@ -404,24 +404,60 @@ public final class SceneRenderer: @unchecked Sendable {
         guard !text.isEmpty else { return }
 
         let scale = size.width / 1024.0
-        let mugColor = project.mugEdit.enabled ? project.mugEdit.color : SceneColor(hex: 0xF39FB6)
+        let baseCol = project.mugEdit.enabled ? project.mugEdit.color : SceneColor(hex: 0xF19CB3)
 
         ctx.saveGState()
-        // Smoothly cover the bunny decal on the mug front with the matching mug body color
+        // Smoothly cover only the bunny decal on the mug front with a cylindrically shaded gradient
+        // matching the mug's warm left-side desk-lamp light and deeper right-side shadow.
         let patchRect = CGRect(
-            x: 0.755 * size.width,
-            y: 0.664 * size.height,
-            width: 0.041 * size.width,
-            height: 0.072 * size.height
+            x: 0.758 * size.width,
+            y: 0.668 * size.height,
+            width: 0.038 * size.width,
+            height: 0.062 * size.height
         )
-        let patchPath = CGPath(roundedRect: patchRect, cornerWidth: 8 * scale, cornerHeight: 8 * scale, transform: nil)
+        let patchPath = CGPath(
+            roundedRect: patchRect,
+            cornerWidth: 11 * scale,
+            cornerHeight: 11 * scale,
+            transform: nil
+        )
+        ctx.saveGState()
         ctx.addPath(patchPath)
-        ctx.setFillColor(mugColor.cgColor(alpha: 0.96))
-        ctx.fillPath()
+        ctx.clip()
+
+        let leftShade = SceneColor(
+            r: min(1, baseCol.r * 0.94 + 0.05),
+            g: min(1, baseCol.g * 0.92 + 0.03),
+            b: min(1, baseCol.b * 0.90 + 0.02)
+        )
+        let midShade = SceneColor(
+            r: baseCol.r * 0.85,
+            g: baseCol.g * 0.83,
+            b: baseCol.b * 0.85
+        )
+        let rightShade = SceneColor(
+            r: baseCol.r * 0.71,
+            g: baseCol.g * 0.69,
+            b: baseCol.b * 0.74
+        )
+        let gradColors = [
+            leftShade.cgColor(alpha: 0.96),
+            midShade.cgColor(alpha: 0.98),
+            rightShade.cgColor(alpha: 0.96)
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: colorSpace, colors: gradColors, locations: [0.0, 0.52, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: patchRect.minX, y: patchRect.midY),
+                end: CGPoint(x: patchRect.maxX, y: patchRect.midY),
+                options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+            )
+        }
+        ctx.restoreGState()
 
         let centerX = patchRect.midX
         let baselineY = patchRect.midY + 4.5 * scale
-        let fontSize = max(9, 13.0 * scale)
+        let fontSize = max(9, 12.5 * scale)
 
         // Subtle shadow + crisp custom label text
         drawTextLine(
@@ -1269,9 +1305,10 @@ public final class SceneRenderer: @unchecked Sendable {
     ) {
         let scale = size.width / 1024.0
         let pad = 20.0 * scale
-        let boxW = 304.0 * scale
-        let boxH = 66.0 * scale
-        let originY = project.subtitlesEnabled ? pad : (size.height - boxH - pad)
+        let boxW = 286.0 * scale
+        let boxH = 58.0 * scale
+        // Keep completely clear of BOTH the wall poster (top-left) AND bottom subtitles
+        let originY = project.subtitlesEnabled ? (size.height - boxH - 122.0 * scale) : (size.height - boxH - pad)
         let rect = CGRect(x: pad, y: originY, width: boxW, height: boxH)
 
         ctx.saveGState()
@@ -1299,9 +1336,9 @@ public final class SceneRenderer: @unchecked Sendable {
         drawTextLine(
             project.overlayTitle,
             in: ctx,
-            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 27 * scale),
+            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 24 * scale),
             fontName: "HelveticaNeue-Medium",
-            fontSize: 15 * scale,
+            fontSize: 14.5 * scale,
             color: project.overlayTextColor.cgColor(alpha: 0.98),
             alignment: .left,
             maxWidth: boxW - 58 * scale
@@ -1319,9 +1356,9 @@ public final class SceneRenderer: @unchecked Sendable {
         drawTextLine(
             subtitleText,
             in: ctx,
-            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 48 * scale),
+            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 43 * scale),
             fontName: "Menlo-Regular",
-            fontSize: 11.5 * scale,
+            fontSize: 11.0 * scale,
             color: project.overlayTextColor.cgColor(alpha: 0.82),
             alignment: .left,
             maxWidth: boxW - 58 * scale
