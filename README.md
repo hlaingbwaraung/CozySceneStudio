@@ -1,4 +1,4 @@
-# CozyScene Studio v1.3.1 (macOS Video Maker)
+# CozyScene Studio v1.3.2 (macOS Video Maker)
 
 A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically calibrated to animate and edit every detail of `Cozy_Rainy_Night_Study_Room.png` (and any custom room artwork).
 
@@ -15,7 +15,7 @@ A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically c
 - **Study Video Overlay** — Optional Lo-Fi title & live Pomodoro countdown timer badge with customizable text & accent colors positioned cleanly clear of both the wall poster and subtitles.
 - **Synced Voice Narration & Timed Subtitles** — Edit timed subtitle cues with custom text, highlight, and backdrop colors, import/export `.srt` files, auto-generate macOS spoken voice narration aligned to exact spoken durations (with automatic silence trimming & ambience auto-ducking), or import your own MP3/M4A/WAV voiceover locked to the master timeline with live waveform preview.
 - **Procedural Audio Ambience** — Built-in `AVAudioEngine` stereo rain on glass, lightning-synced rolling thunder, vinyl crackle, and warm lo-fi pad—locked 1:1 to play/pause, scrubbing, and timeline track mute/trim, and muxed directly into exported videos.
-- **Native Video Export** — Export 720p / 1080p / 4K at 24/30/60 fps to `.mp4` (H.264) or `.mov` (HEVC) with interleaved AAC stereo audio, burned-in synced subtitles, and optional matching `.srt` file via `AVAssetWriter`.
+- **Native Video Export & Built-In Auto-Updater** — Export 720p / 1080p / 4K at 24/30/60 fps to `.mp4` (H.264) or `.mov` (HEVC) with interleaved AAC stereo audio, burned-in synced subtitles, and optional `.srt` via `AVAssetWriter`, plus a built-in one-click **Update** button in the bottom-left bar (`⌘U`) that checks GitHub, builds the latest release, installs to `/Applications`, and relaunches automatically.
 
 ## Build & Install on macOS (macOS 14+ Sonoma / Sequoia)
 

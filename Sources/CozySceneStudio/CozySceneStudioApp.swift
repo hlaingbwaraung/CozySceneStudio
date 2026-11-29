@@ -20,6 +20,14 @@ struct CozySceneStudioApp: App {
         .windowStyle(.titleBar)
         .windowToolbarStyle(.unified(showsTitle: true))
         .commands {
+            CommandGroup(after: .appInfo) {
+                Divider()
+                Button("Check for Updates…") {
+                    controller.showUpdateSheet = true
+                }
+                .keyboardShortcut("u", modifiers: [.command])
+            }
+
             CommandGroup(after: .newItem) {
                 Button("Open Scene Image…") {
                     controller.openImagePanel()

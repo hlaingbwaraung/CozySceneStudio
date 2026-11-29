@@ -9,7 +9,7 @@ import SwiftUI
 public enum CozySceneResources {
     public static var appVersion: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return "v\(short ?? "1.3.1")"
+        return "v\(short ?? "1.3.2")"
     }
 
     public static var defaultSceneImageURL: URL? {

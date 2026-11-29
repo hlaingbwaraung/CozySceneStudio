@@ -304,4 +304,18 @@ final class CozySceneCoreTests: XCTestCase {
         let duration = try await asset.load(.duration)
         XCTAssertGreaterThan(CMTimeGetSeconds(duration), 2.8)
     }
+
+    func testAppUpdaterVersionParsingAndComparison() {
+        let sampleScript = """
+            <key>CFBundleShortVersionString</key>
+            <string>1.3.2</string>
+            <key>CFBundleVersion</key>
+            <string>7</string>
+        """
+        XCTAssertEqual(AppUpdateHelper.parseVersion(fromInstallScript: sampleScript), "v1.3.2")
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion("v1.3.2", than: "v1.3.1"))
+        XCTAssertTrue(AppUpdateHelper.isNewerVersion("v1.10.0", than: "v1.3.9"))
+        XCTAssertFalse(AppUpdateHelper.isNewerVersion("v1.3.2", than: "v1.3.2"))
+        XCTAssertFalse(AppUpdateHelper.isNewerVersion("v1.2.9", than: "v1.3.2"))
+    }
 }

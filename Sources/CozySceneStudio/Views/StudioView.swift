@@ -104,6 +104,9 @@ struct StudioView: View {
                 )
             }
         }
+        .sheet(isPresented: $controller.showUpdateSheet) {
+            UpdateSheetView(controller: controller)
+        }
     }
 
     private var sidebarView: some View {
@@ -329,6 +332,30 @@ struct StudioView: View {
             Text("CozyScene Studio")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(.secondary)
+
+            Button {
+                controller.showUpdateSheet = true
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 10, weight: .semibold))
+                    if let latest = controller.latestAvailableVersion {
+                        Text("Update to \(latest)")
+                    } else {
+                        Text("Update")
+                    }
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(controller.latestAvailableVersion != nil ? Color.cyan : Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .background(
+                    (controller.latestAvailableVersion != nil ? Color.cyan.opacity(0.16) : Color.secondary.opacity(0.12)),
+                    in: Capsule()
+                )
+            }
+            .buttonStyle(.plain)
+            .help("Check for updates and install the latest version automatically (⌘U)")
 
             Spacer()
 

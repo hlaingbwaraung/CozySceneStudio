@@ -48,6 +48,8 @@ final class StudioController: ObservableObject {
             audioEngine.setPlaying(isPlaying && !showExportSheet)
         }
     }
+    @Published var showUpdateSheet: Bool = false
+    @Published var latestAvailableVersion: String?
     @Published var currentTime: Double = 0.0
     @Published var activePresetName: String = ScenePreset.cozyRainyNight.rawValue
     @Published var statusToast: String?
@@ -85,6 +87,13 @@ final class StudioController: ObservableObject {
         // are aligned out of the box when the user turns on audio or exports!
         Task {
             await synthesizeAndSyncVoice(autoAlignTiming: true, silent: true)
+        }
+        // Silently check GitHub for newer versions so the bottom-left Update pill lights up automatically
+        Task {
+            if let latest = try? await AppUpdateHelper.fetchLatestVersion(),
+               AppUpdateHelper.isNewerVersion(latest, than: CozySceneResources.appVersion) {
+                self.latestAvailableVersion = latest
+            }
         }
     }
 
