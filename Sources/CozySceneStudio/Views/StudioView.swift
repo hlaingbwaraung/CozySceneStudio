@@ -102,23 +102,44 @@ struct StudioView: View {
     }
 
     private var sidebarView: some View {
-        List(DetailSection.allCases, selection: $controller.selectedSection) { section in
-            HStack(spacing: 10) {
-                Image(systemName: section.icon)
-                    .foregroundStyle(section.accentColor)
-                    .frame(width: 20)
-                Text(section.rawValue)
-                    .font(.subheadline)
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Text(CozySceneResources.appVersion)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.cyan)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color.cyan.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.35), lineWidth: 1))
+                Text("SCENE DETAILS")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
                 Spacer()
-                if isSectionEnabled(section) == false {
-                    Text("Off")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
             }
-            .tag(section)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color(nsColor: .controlBackgroundColor).opacity(0.45))
+
+            Divider()
+
+            List(DetailSection.allCases, selection: $controller.selectedSection) { section in
+                HStack(spacing: 10) {
+                    Image(systemName: section.icon)
+                        .foregroundStyle(section.accentColor)
+                        .frame(width: 20)
+                    Text(section.rawValue)
+                        .font(.subheadline)
+                    Spacer()
+                    if isSectionEnabled(section) == false {
+                        Text("Off")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .tag(section)
+            }
+            .listStyle(.sidebar)
         }
-        .listStyle(.sidebar)
     }
 
     private func isSectionEnabled(_ section: DetailSection) -> Bool {

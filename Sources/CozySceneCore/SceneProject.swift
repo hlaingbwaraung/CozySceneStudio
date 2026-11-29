@@ -6,6 +6,11 @@ import SwiftUI
 /// Helper for locating and decoding bundled scene artwork reliably in both
 /// SwiftPM builds (`swift run` / `swift test`) and packaged `.app` bundles.
 public enum CozySceneResources {
+    public static var appVersion: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        return "v\(short ?? "1.2.1")"
+    }
+
     public static var defaultSceneImageURL: URL? {
         if let mainURL = Bundle.main.url(forResource: "Cozy_Rainy_Night_Study_Room", withExtension: "png") {
             return mainURL

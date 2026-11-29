@@ -11,6 +11,7 @@ struct CozySceneStudioApp: App {
             StudioView(controller: controller)
                 .frame(minWidth: 1160, minHeight: 760)
                 .preferredColorScheme(.dark)
+                .navigationSubtitle(CozySceneResources.appVersion)
                 .onAppear {
                     NSApp.setActivationPolicy(.regular)
                     NSApp.activate(ignoringOtherApps: true)
