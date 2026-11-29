@@ -4,7 +4,7 @@ import CoreMedia
 import Foundation
 
 /// Exports a SceneProject to a native macOS H.264/HEVC MP4 or MOV video with properly interleaved
-/// AAC stereo ambient audio via AVAssetWriter.
+/// AAC stereo ambient + voice audio and frame-accurate burned-in subtitles via AVAssetWriter.
 public final class VideoExporter: Sendable {
     public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
         case mp4H264 = "MP4 (H.264)"
@@ -35,6 +35,7 @@ public final class VideoExporter: Sendable {
     public func export(
         baseImage: CGImage,
         project: SceneProject,
+        voiceTrack: VoiceAudioTrack? = nil,
         format: ExportFormat,
         includeAudio: Bool,
         outputURL: URL,
@@ -62,7 +63,6 @@ public final class VideoExporter: Sendable {
         let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
         videoInput.expectsMediaDataInRealTime = false
 
-        // Native 32BGRA pixel format for fast hardware VideoToolbox encoding on Apple Silicon & Intel
         let pixelBufferAttrs: [String: Any] = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
             kCVPixelBufferWidthKey as String: exportW,
@@ -94,9 +94,12 @@ public final class VideoExporter: Sendable {
         }
         writer.startSession(atSourceTime: .zero)
 
-        // Pre-synthesize stereo PCM audio if needed so we can cleanly interleave chunks with video frames
         let pcmAudio: [Float]? = includeAudio
-            ? AmbientAudioEngine.renderOfflineAudioBuffer(project: project, sampleRate: sampleRate)
+            ? AmbientAudioEngine.renderOfflineAudioBuffer(
+                project: project,
+                voiceTrack: voiceTrack,
+                sampleRate: sampleRate
+            )
             : nil
         let audioFormatDesc: CMAudioFormatDescription? = includeAudio
             ? try Self.makeStereoFloatFormatDescription(sampleRate: sampleRate)
@@ -112,13 +115,23 @@ public final class VideoExporter: Sendable {
         do {
             for frameIdx in 0..<totalVideoFrames {
                 try Task.checkCancellation()
-
                 try await waitUntilReady(input: videoInput, writer: writer)
 
                 let timestamp = Double(frameIdx) / Double(project.fps)
                 let pts = CMTime(value: CMTimeValue(frameIdx), timescale: CMTimeScale(project.fps))
 
-                if let cgFrame = renderer.renderFrame(baseImage: baseImage, project: project, time: timestamp, size: renderSize),
+                let vOffset = (voiceTrack?.isCustomFile == true) ? project.customAudioOffset : 0.0
+                let vLevel: Float = (project.voiceEnabled && voiceTrack != nil)
+                    ? (voiceTrack?.level(at: timestamp - vOffset) ?? 0)
+                    : 0
+
+                if let cgFrame = renderer.renderFrame(
+                    baseImage: baseImage,
+                    project: project,
+                    time: timestamp,
+                    size: renderSize,
+                    voiceLevel: vLevel
+                ),
                    let pool = adaptor.pixelBufferPool,
                    let pixelBuffer = Self.makeBGRAPixelBuffer(from: cgFrame, pool: pool, width: exportW, height: exportH) {
                     if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
@@ -126,7 +139,7 @@ public final class VideoExporter: Sendable {
                     }
                 }
 
-                // Interleave audio chunks up to the current video timestamp
+                // Interleave audio chunks synchronized up to the current video timestamp
                 if let aInput = audioInput, let pcm = pcmAudio, let fmt = audioFormatDesc {
                     let targetAudioFrame = min(totalAudioFrames, Int((timestamp + (1.0 / Double(project.fps))) * sampleRate))
                     while audioOffsetFrames < targetAudioFrame {
@@ -152,7 +165,6 @@ public final class VideoExporter: Sendable {
 
             videoInput.markAsFinished()
 
-            // Flush any remaining tail audio frames
             if let aInput = audioInput, let pcm = pcmAudio, let fmt = audioFormatDesc {
                 while audioOffsetFrames < totalAudioFrames {
                     try Task.checkCancellation()
@@ -255,7 +267,6 @@ public final class VideoExporter: Sendable {
             throw ExportError.audioBufferAllocationFailed(createStatus)
         }
 
-        // Critical: assure backing memory is allocated before copying PCM bytes!
         let assureStatus = CMBlockBufferAssureBlockMemory(blockBuffer)
         guard assureStatus == kCMBlockBufferNoErr else {
             throw ExportError.audioBufferAllocationFailed(assureStatus)

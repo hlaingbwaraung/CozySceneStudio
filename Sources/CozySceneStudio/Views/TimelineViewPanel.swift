@@ -2,13 +2,9 @@ import CozySceneCore
 import SwiftUI
 
 struct TimelineViewPanel: View {
-    @Binding var project: SceneProject
-    @Binding var currentTime: Double
-    @Binding var isPlaying: Bool
-    let onSelectSection: (DetailSection) -> Void
-    let onSaveFrame: () -> Void
+    @ObservedObject var controller: StudioController
 
-    private let trackDefs: [(id: String, label: String, color: Color, section: DetailSection)] = [
+    private let sceneTrackDefs: [(id: String, label: String, color: Color, section: DetailSection)] = [
         ("rain", "Window Rain & Storm", .cyan, .rain),
         ("lighting", "Lamps & City Lights", .orange, .lighting),
         ("steam", "Mug Steam", .pink, .steam),
@@ -23,7 +19,7 @@ struct TimelineViewPanel: View {
             // Transport & timeline header bar
             HStack(spacing: 12) {
                 Button {
-                    currentTime = 0
+                    controller.seek(to: 0)
                 } label: {
                     Image(systemName: "backward.end.fill")
                 }
@@ -31,20 +27,20 @@ struct TimelineViewPanel: View {
                 .help("Rewind to start")
 
                 Button {
-                    isPlaying.toggle()
+                    controller.isPlaying.toggle()
                 } label: {
-                    Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                    Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
                         .frame(width: 20)
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.space, modifiers: [])
 
-                Text(formatTimecode(currentTime) + " / " + formatTimecode(project.duration))
+                Text(formatTimecode(controller.currentTime) + " / " + formatTimecode(controller.project.duration))
                     .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(.primary)
 
                 Button {
-                    onSaveFrame()
+                    controller.saveSnapshotPNG()
                 } label: {
                     Label("Snapshot", systemImage: "camera")
                         .font(.caption)
@@ -54,7 +50,7 @@ struct TimelineViewPanel: View {
 
                 Spacer()
 
-                Text("Drag clip edges to trim • Double-click clip to reset")
+                Text("Voice, Subtitles & Scene locked to master clock • Drag clip edges to trim")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -63,7 +59,7 @@ struct TimelineViewPanel: View {
                     Text("Clip")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Picker("", selection: $project.duration) {
+                    Picker("", selection: $controller.project.duration) {
                         Text("10s").tag(10.0)
                         Text("20s").tag(20.0)
                         Text("30s").tag(30.0)
@@ -72,7 +68,7 @@ struct TimelineViewPanel: View {
                     .labelsHidden()
                     .frame(width: 68)
 
-                    Picker("", selection: $project.fps) {
+                    Picker("", selection: $controller.project.fps) {
                         Text("24 fps").tag(24)
                         Text("30 fps").tag(30)
                         Text("60 fps").tag(60)
@@ -92,10 +88,12 @@ struct TimelineViewPanel: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 4)
 
-            // Multi-track lanes + draggable trim handles + scrubbable playhead
+            // Multi-track lanes: Voice Waveform + Timed Subtitles + Scene Effect Layers
             ScrollView {
                 VStack(spacing: 4) {
-                    ForEach(trackDefs, id: \.id) { track in
+                    voiceWaveformRow
+                    subtitlesTrackRow
+                    ForEach(sceneTrackDefs, id: \.id) { track in
                         trackRow(track)
                     }
                 }
@@ -108,7 +106,7 @@ struct TimelineViewPanel: View {
 
     private var timeRulerRow: some View {
         HStack(spacing: 10) {
-            Text("TRACKS")
+            Text("SYNCED TRACKS")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
                 .frame(width: 158, alignment: .leading)
@@ -119,7 +117,7 @@ struct TimelineViewPanel: View {
                 ZStack(alignment: .leading) {
                     ForEach(0...tickCount, id: \.self) { idx in
                         let frac = Double(idx) / Double(tickCount)
-                        let sec = frac * project.duration
+                        let sec = frac * controller.project.duration
                         let x = frac * width
                         Text(String(format: "%.0fs", sec))
                             .font(.system(size: 9, design: .monospaced))
@@ -132,7 +130,7 @@ struct TimelineViewPanel: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { val in
                             let u = min(1.0, max(0.0, val.location.x / width))
-                            currentTime = u * project.duration
+                            controller.seek(to: u * controller.project.duration)
                         }
                 )
             }
@@ -140,14 +138,183 @@ struct TimelineViewPanel: View {
         }
     }
 
-    private func trackRow(_ track: (id: String, label: String, color: Color, section: DetailSection)) -> some View {
-        let range = project.trackRanges[track.id] ?? TrackRange(start: 0, end: 1, muted: false)
+    // MARK: - Live Voice Waveform Track
+
+    private var voiceWaveformRow: some View {
+        let range = controller.project.trackRanges["voice"] ?? TrackRange(start: 0, end: 1, muted: false)
+        let dur = max(1.0, controller.project.duration)
 
         return HStack(spacing: 10) {
             Button {
                 var r = range
                 r.muted.toggle()
-                project.trackRanges[track.id] = r
+                controller.project.trackRanges["voice"] = r
+            } label: {
+                Image(systemName: range.muted ? "speaker.slash" : "waveform")
+                    .font(.caption)
+                    .foregroundStyle(range.muted ? .secondary : .red)
+            }
+            .buttonStyle(.borderless)
+            .frame(width: 18)
+
+            Button {
+                controller.selectedSection = .subtitles
+            } label: {
+                Text("Voice Audio")
+                    .font(.caption.weight(.medium))
+                    .frame(width: 130, alignment: .leading)
+                    .foregroundStyle(range.muted ? .secondary : .primary)
+            }
+            .buttonStyle(.plain)
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let playheadX = (controller.currentTime / dur) * width
+
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.red.opacity(range.muted ? 0.06 : 0.14))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .strokeBorder(Color.red.opacity(range.muted ? 0.18 : 0.45), lineWidth: 1)
+                        )
+
+                    // Render live voice RMS waveform synced directly to timeline seconds
+                    if let track = controller.voiceTrack, !track.rmsEnvelope.isEmpty {
+                        Canvas { gCtx, size in
+                            let barCount = min(160, max(40, Int(size.width / 4)))
+                            let offset = track.isCustomFile ? controller.project.customAudioOffset : 0.0
+                            let color = Color.red.opacity(range.muted ? 0.25 : 0.85)
+                            for b in 0..<barCount {
+                                let t = (Double(b) / Double(barCount)) * dur - offset
+                                let lvl = CGFloat(track.level(at: t))
+                                let h = max(2, lvl * (size.height - 4))
+                                let x = (CGFloat(b) / CGFloat(barCount)) * size.width
+                                let rect = CGRect(x: x, y: (size.height - h) * 0.5, width: max(1.5, size.width / CGFloat(barCount) - 1), height: h)
+                                gCtx.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(color))
+                            }
+                        }
+                    } else {
+                        Text("No voice track yet — click Sync Voice & Subs")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 8)
+                    }
+
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 2)
+                        .offset(x: min(width - 2, max(0, playheadX)))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            let u = min(1.0, max(0.0, val.location.x / width))
+                            controller.seek(to: u * dur)
+                        }
+                )
+            }
+            .frame(height: 24)
+        }
+    }
+
+    // MARK: - Timed Subtitles Cue Blocks Track
+
+    private var subtitlesTrackRow: some View {
+        let range = controller.project.trackRanges["subtitles"] ?? TrackRange(start: 0, end: 1, muted: false)
+        let dur = max(1.0, controller.project.duration)
+
+        return HStack(spacing: 10) {
+            Button {
+                var r = range
+                r.muted.toggle()
+                controller.project.trackRanges["subtitles"] = r
+            } label: {
+                Image(systemName: range.muted ? "eye.slash" : "captions.bubble.fill")
+                    .font(.caption)
+                    .foregroundStyle(range.muted ? .secondary : .yellow)
+            }
+            .buttonStyle(.borderless)
+            .frame(width: 18)
+
+            Button {
+                controller.selectedSection = .subtitles
+            } label: {
+                Text("Subtitles (\(controller.project.subtitles.count))")
+                    .font(.caption.weight(.medium))
+                    .frame(width: 130, alignment: .leading)
+                    .foregroundStyle(range.muted ? .secondary : .primary)
+            }
+            .buttonStyle(.plain)
+
+            GeometryReader { geo in
+                let width = max(1, geo.size.width)
+                let playheadX = (controller.currentTime / dur) * width
+
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(Color.primary.opacity(0.06))
+
+                    ForEach(controller.project.subtitles) { cue in
+                        let sx = max(0, min(1, cue.startTime / dur)) * width
+                        let ex = max(0, min(1, cue.endTime / dur)) * width
+                        let w = max(14, ex - sx)
+                        let active = controller.currentTime >= cue.startTime && controller.currentTime <= cue.endTime
+
+                        RoundedRectangle(cornerRadius: 3)
+                            .fill(Color.yellow.opacity(range.muted ? 0.14 : (active ? 0.55 : 0.30)))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3)
+                                    .strokeBorder(Color.yellow.opacity(active ? 1.0 : 0.7), lineWidth: 1)
+                            )
+                            .overlay(
+                                Text(cue.text)
+                                    .font(.system(size: 9))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 4),
+                                alignment: .leading
+                            )
+                            .frame(width: w, height: 20)
+                            .offset(x: sx)
+                            .onTapGesture {
+                                controller.selectedSection = .subtitles
+                                controller.seek(to: cue.startTime)
+                            }
+                    }
+
+                    Rectangle()
+                        .fill(Color.white)
+                        .frame(width: 2)
+                        .offset(x: min(width - 2, max(0, playheadX)))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { val in
+                            let u = min(1.0, max(0.0, val.location.x / width))
+                            controller.seek(to: u * dur)
+                        }
+                )
+            }
+            .frame(height: 24)
+        }
+    }
+
+    // MARK: - Scene Layer Tracks
+
+    private func trackRow(_ track: (id: String, label: String, color: Color, section: DetailSection)) -> some View {
+        let range = controller.project.trackRanges[track.id] ?? TrackRange(start: 0, end: 1, muted: false)
+        let dur = max(1.0, controller.project.duration)
+
+        return HStack(spacing: 10) {
+            Button {
+                var r = range
+                r.muted.toggle()
+                controller.project.trackRanges[track.id] = r
             } label: {
                 Image(systemName: range.muted ? "eye.slash" : "eye.fill")
                     .font(.caption)
@@ -157,7 +324,7 @@ struct TimelineViewPanel: View {
             .frame(width: 18)
 
             Button {
-                onSelectSection(track.section)
+                controller.selectedSection = track.section
             } label: {
                 Text(track.label)
                     .font(.caption)
@@ -170,10 +337,9 @@ struct TimelineViewPanel: View {
                 let width = max(1, geo.size.width)
                 let clipX = range.start * width
                 let clipW = max(22, (range.end - range.start) * width)
-                let playheadX = (project.duration > 0 ? (currentTime / project.duration) : 0) * width
+                let playheadX = (controller.currentTime / dur) * width
 
                 ZStack(alignment: .leading) {
-                    // Scrubbable background track lane
                     RoundedRectangle(cornerRadius: 4)
                         .fill(Color.primary.opacity(0.06))
                         .contentShape(Rectangle())
@@ -181,11 +347,10 @@ struct TimelineViewPanel: View {
                             DragGesture(minimumDistance: 0)
                                 .onChanged { val in
                                     let u = min(1.0, max(0.0, val.location.x / width))
-                                    currentTime = u * project.duration
+                                    controller.seek(to: u * dur)
                                 }
                         )
 
-                    // Clip bar with draggable left/right trim handles
                     ZStack {
                         RoundedRectangle(cornerRadius: 4)
                             .fill(track.color.opacity(range.muted ? 0.14 : 0.36))
@@ -197,11 +362,10 @@ struct TimelineViewPanel: View {
                                 var r = range
                                 r.start = 0.0
                                 r.end = 1.0
-                                project.trackRanges[track.id] = r
+                                controller.project.trackRanges[track.id] = r
                             }
 
                         HStack(spacing: 0) {
-                            // Left trim handle
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(track.color.opacity(0.95))
                                 .frame(width: 6)
@@ -212,13 +376,12 @@ struct TimelineViewPanel: View {
                                             let u = min(range.end - 0.05, max(0.0, val.location.x / width))
                                             var r = range
                                             r.start = u
-                                            project.trackRanges[track.id] = r
+                                            controller.project.trackRanges[track.id] = r
                                         }
                                 )
 
                             Spacer(minLength: 0)
 
-                            // Right trim handle
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(track.color.opacity(0.95))
                                 .frame(width: 6)
@@ -229,7 +392,7 @@ struct TimelineViewPanel: View {
                                             let u = max(range.start + 0.05, min(1.0, val.location.x / width))
                                             var r = range
                                             r.end = u
-                                            project.trackRanges[track.id] = r
+                                            controller.project.trackRanges[track.id] = r
                                         }
                                 )
                         }
@@ -237,7 +400,6 @@ struct TimelineViewPanel: View {
                     .frame(width: clipW)
                     .offset(x: clipX)
 
-                    // Playhead line
                     Rectangle()
                         .fill(Color.white)
                         .frame(width: 2)
@@ -253,7 +415,7 @@ struct TimelineViewPanel: View {
     private func formatTimecode(_ seconds: Double) -> String {
         let mins = Int(seconds) / 60
         let secs = Int(seconds) % 60
-        let frames = Int((seconds - floor(seconds)) * Double(project.fps))
+        let frames = Int((seconds - floor(seconds)) * Double(controller.project.fps))
         return String(format: "%02d:%02d:%02d", mins, secs, frames)
     }
 }

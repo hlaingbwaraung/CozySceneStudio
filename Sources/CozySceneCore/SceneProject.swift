@@ -24,8 +24,50 @@ public enum CozySceneResources {
     }
 }
 
+/// A single timed subtitle / voice cue locked to the master video timeline.
+public struct SubtitleCue: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var startTime: Double
+    public var endTime: Double
+    public var text: String
+
+    public init(id: UUID = UUID(), startTime: Double, endTime: Double, text: String) {
+        self.id = id
+        self.startTime = max(0, startTime)
+        self.endTime = max(startTime + 0.2, endTime)
+        self.text = text
+    }
+
+    public var duration: Double { max(0.2, endTime - startTime) }
+
+    public static var defaultCozyCues: [SubtitleCue] {
+        [
+            SubtitleCue(
+                startTime: 0.5,
+                endTime: 4.8,
+                text: "Rain taps softly against the window as the city lights glow in the night."
+            ),
+            SubtitleCue(
+                startTime: 5.3,
+                endTime: 9.6,
+                text: "Under the warm desk lamp, every quiet page brings a dream closer."
+            ),
+            SubtitleCue(
+                startTime: 10.1,
+                endTime: 14.7,
+                text: "Steam rises gently from the pink mug while code scrolls softly on screen."
+            ),
+            SubtitleCue(
+                startTime: 15.2,
+                endTime: 19.4,
+                text: "Dream big, study hard, and achieve more on this cozy rainy night."
+            )
+        ]
+    }
+}
+
 /// Represents every editable scene detail tailored to Cozy_Rainy_Night_Study_Room.png
-/// as well as custom cozy/lofi still-image-to-video projects.
+/// with tightly synchronized Voice, Scene, and Subtitle tracks.
 public struct SceneProject: Codable, Equatable, Sendable {
     public var name: String = "Cozy Rainy Night Study"
     public var duration: Double = 20.0
@@ -77,6 +119,21 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var posterLine3: String = "Achieve More"
     public var posterSymbol: String = "♡"
 
+    // MARK: - Synced Subtitles & Voice Narration
+    public var subtitlesEnabled: Bool = true
+    public var subtitleFontSize: Double = 24.0    // 16...40 (at 1024px baseline)
+    public var subtitleYPosition: Double = 0.89   // 0.72...0.95
+    public var subtitleBgOpacity: Double = 0.72   // 0...1
+    public var subtitleHighlightWord: Bool = true
+    public var subtitles: [SubtitleCue] = SubtitleCue.defaultCozyCues
+
+    public var voiceEnabled: Bool = true
+    public var voiceName: String = ""             // "" = system default macOS voice
+    public var voiceRate: Double = 165.0          // 110...230 WPM
+    public var voiceVolume: Double = 0.92         // 0...1
+    public var customAudioOffset: Double = 0.0    // -5.0...5.0 seconds fine sync trim
+    public var audioDucking: Double = 0.48        // 0...0.85 auto-duck ambience during voice
+
     // MARK: - Camera & Motion
     public var cameraEnabled: Bool = true
     public var cameraZoomAmount: Double = 0.035   // 0...0.12
@@ -102,13 +159,15 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var timerStartMinutes: Int = 25
 
     // MARK: - Audio Ambience Mix
-    public var audioRainVolume: Double = 0.65     // 0...1
+    public var audioRainVolume: Double = 0.62     // 0...1
     public var audioThunderVolume: Double = 0.35  // 0...1
-    public var audioVinylVolume: Double = 0.22    // 0...1
-    public var audioPadVolume: Double = 0.25      // 0...1
+    public var audioVinylVolume: Double = 0.20    // 0...1
+    public var audioPadVolume: Double = 0.22      // 0...1
 
     // MARK: - Timeline Track Active Ranges (normalized 0...1 of project duration)
     public var trackRanges: [String: TrackRange] = [
+        "voice": TrackRange(start: 0.0, end: 1.0, muted: false),
+        "subtitles": TrackRange(start: 0.0, end: 1.0, muted: false),
         "rain": TrackRange(start: 0.0, end: 1.0, muted: false),
         "lighting": TrackRange(start: 0.0, end: 1.0, muted: false),
         "steam": TrackRange(start: 0.0, end: 1.0, muted: false),
@@ -124,7 +183,6 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public func trackEnvelope(_ id: String, normalizedTime u: Double) -> Double {
         guard let range = trackRanges[id] else { return 1.0 }
         guard !range.muted, u >= range.start, u <= range.end else { return 0.0 }
-        // If clip spans full timeline, no boundary fade needed
         let fadeWindow = min(0.03, (range.end - range.start) * 0.25)
         var alpha = 1.0
         if range.start > 0.001 && fadeWindow > 0 {
@@ -140,10 +198,29 @@ public struct SceneProject: Codable, Equatable, Sendable {
         trackEnvelope(id, normalizedTime: u) > 0.001
     }
 
+    /// Returns the currently active subtitle cue at master timeline timestamp `time` (seconds).
+    public func activeSubtitle(at time: Double) -> SubtitleCue? {
+        guard subtitlesEnabled else { return nil }
+        return subtitles.first { time >= $0.startTime && time <= $0.endTime }
+    }
+
     /// Resets only the properties belonging to a single inspector section.
     public mutating func resetSection(_ section: DetailSection) {
         let def = SceneProject()
         switch section {
+        case .subtitles:
+            subtitlesEnabled = def.subtitlesEnabled
+            subtitleFontSize = def.subtitleFontSize
+            subtitleYPosition = def.subtitleYPosition
+            subtitleBgOpacity = def.subtitleBgOpacity
+            subtitleHighlightWord = def.subtitleHighlightWord
+            subtitles = SubtitleCue.defaultCozyCues
+            voiceEnabled = def.voiceEnabled
+            voiceName = def.voiceName
+            voiceRate = def.voiceRate
+            voiceVolume = def.voiceVolume
+            customAudioOffset = def.customAudioOffset
+            audioDucking = def.audioDucking
         case .rain:
             rainEnabled = def.rainEnabled
             rainIntensity = def.rainIntensity
@@ -209,6 +286,7 @@ public struct SceneProject: Codable, Equatable, Sendable {
             audioThunderVolume = def.audioThunderVolume
             audioVinylVolume = def.audioVinylVolume
             audioPadVolume = def.audioPadVolume
+            audioDucking = def.audioDucking
         }
     }
 }
@@ -226,6 +304,7 @@ public struct TrackRange: Codable, Equatable, Sendable {
 }
 
 public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
+    case subtitles = "Voice & Subs"
     case rain = "Window Rain"
     case lighting = "Lamps & Glow"
     case steam = "Mug Steam"
@@ -242,6 +321,7 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
 
     public var icon: String {
         switch self {
+        case .subtitles: return "captions.bubble.fill"
         case .rain: return "cloud.rain.fill"
         case .lighting: return "lamp.desk.fill"
         case .steam: return "cup.and.saucer.fill"
@@ -258,15 +338,16 @@ public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
 
     public var accentColor: Color {
         switch self {
+        case .subtitles: return .yellow
         case .rain: return .cyan
         case .lighting: return .orange
         case .steam: return .pink
         case .laptop: return .indigo
         case .poster: return .purple
-        case .city: return .yellow
-        case .particles: return .mint
+        case .city: return .mint
+        case .particles: return .teal
         case .camera: return .blue
-        case .color: return .teal
+        case .color: return .pink
         case .overlay: return .green
         case .audio: return .red
         }

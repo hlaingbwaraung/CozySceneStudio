@@ -5,7 +5,8 @@ import Foundation
 
 /// High-precision deterministic frame renderer for CozySceneStudio.
 /// Fully thread-safe (no AppKit `NSGraphicsContext` calls) so identical frames render
-/// safely on background preview queues and offline AVFoundation export threads.
+/// safely on background preview queues and offline AVFoundation export threads,
+/// with frame-accurate Scene, Voice-level, and Subtitle synchronization.
 public final class SceneRenderer: @unchecked Sendable {
     private let ciContext: CIContext
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
@@ -111,19 +112,25 @@ public final class SceneRenderer: @unchecked Sendable {
         return Double(x % 100_000) / 100_000.0
     }
 
-    private static func positiveMod(_ value: Double, _ modulus: Double) -> Double {
+    public static func positiveMod(_ value: Double, _ modulus: Double) -> Double {
         guard modulus > 0 else { return 0 }
         let r = value.truncatingRemainder(dividingBy: modulus)
         return r < 0 ? r + modulus : r
     }
 
+    /// Computes lightning cycle period in seconds for a given project.
+    public static func lightningPeriod(project: SceneProject) -> Double {
+        max(3.5, 16.0 - project.lightningFrequency * 11.5)
+    }
+
     /// Computes instantaneous lightning flash brightness in [0, 1] at timestamp `time`.
-    /// Safe for any timestamp (including negative delays).
+    /// First strike occurs ~2.2s into the clip so video starts calm rather than flashing on frame 0.
     public static func lightningIntensity(at time: Double, project: SceneProject) -> Double {
         guard project.lightningEnabled, project.lightningFrequency > 0.01, time >= 0 else { return 0 }
-        let period = max(3.5, 16.0 - project.lightningFrequency * 11.5)
-        let phase = positiveMod(time, period)
-        // Double-peak realistic sheet lightning
+        let period = lightningPeriod(project: project)
+        let offsetTime = time - 2.2
+        guard offsetTime >= 0 else { return 0 }
+        let phase = positiveMod(offsetTime, period)
         if phase < 0.09 {
             return sin((phase / 0.09) * .pi) * 0.95
         } else if phase > 0.14 && phase < 0.30 {
@@ -132,12 +139,63 @@ public final class SceneRenderer: @unchecked Sendable {
         return 0
     }
 
+    /// Computes realistic rolling thunder envelope in [0, 1] tightly synced 0.18s after each lightning strike,
+    /// decaying smoothly over ~2.2 seconds so thunder always matches the visible flash!
+    public static func thunderEnvelope(at time: Double, project: SceneProject) -> Double {
+        guard project.lightningEnabled, project.lightningFrequency > 0.01, time >= 0 else { return 0 }
+        let period = lightningPeriod(project: project)
+        let offsetTime = time - 2.38 // 0.18s acoustic lag after the 2.2s lightning strike
+        guard offsetTime >= 0 else { return 0 }
+        let phase = positiveMod(offsetTime, period)
+        if phase < 0.12 {
+            return phase / 0.12
+        } else if phase < 2.35 {
+            let decay = exp(-(phase - 0.12) * 1.45)
+            let rumble = 0.78 + 0.22 * sin(phase * 14.0)
+            return max(0, min(1.0, decay * rumble))
+        }
+        return 0
+    }
+
+    /// Computes the live camera transform parameters so viewport overlays (hotspot pins)
+    /// stay 100% glued to the underlying scene objects while camera motion runs.
+    public static func cameraParameters(
+        project: SceneProject,
+        time: Double
+    ) -> (scale: Double, panNormX: Double, panNormY: Double) {
+        let clampedTime = max(0, time)
+        let u = project.duration > 0 ? positiveMod(clampedTime, project.duration) / project.duration : 0
+        let camEnv = project.trackEnvelope("camera", normalizedTime: u)
+        guard project.cameraEnabled && camEnv > 0.001 else {
+            return (1.0, 0.0, 0.0)
+        }
+        let loopAngle = u * .pi * 2.0
+        let zoomWave = project.loopSeamless ? (0.5 - 0.5 * cos(loopAngle)) : (sin(clampedTime * 0.35) * 0.5 + 0.5)
+        let scale = 1.0 + project.cameraZoomAmount * zoomWave * camEnv
+        let panX = sin(loopAngle) * project.cameraPanX * camEnv
+        let panY = cos(loopAngle * 0.5) * project.cameraPanY * camEnv
+        return (scale, panX, panY)
+    }
+
+    public static func cameraTransformedNormalizedPoint(
+        _ norm: CGPoint,
+        project: SceneProject,
+        time: Double
+    ) -> CGPoint {
+        let cam = cameraParameters(project: project, time: time)
+        let x = 0.5 + cam.panNormX + (norm.x - 0.5) * cam.scale
+        let y = 0.5 + cam.panNormY + (norm.y - 0.5) * cam.scale
+        return CGPoint(x: x, y: y)
+    }
+
     /// Renders a single CGImage frame at `time` (seconds) at target `size`.
+    /// Pass `voiceLevel` (0...1) from `VoiceAudioTrack.level(at: time)` for audio-reactive UI elements.
     public func renderFrame(
         baseImage: CGImage,
         project: SceneProject,
         time: Double,
-        size: CGSize
+        size: CGSize,
+        voiceLevel: Float = 0.0
     ) -> CGImage? {
         let width = Int(size.width.rounded())
         let height = Int(size.height.rounded())
@@ -162,19 +220,16 @@ public final class SceneRenderer: @unchecked Sendable {
 
         let clampedTime = max(0, time)
         let u = project.duration > 0 ? Self.positiveMod(clampedTime, project.duration) / project.duration : 0
-        let loopAngle = u * .pi * 2.0
 
         // 1. Camera Motion Transform (subtle breathing zoom + gentle pan)
         ctx.saveGState()
-        let camEnv = project.trackEnvelope("camera", normalizedTime: u)
-        if project.cameraEnabled && camEnv > 0.001 {
-            let zoomWave = project.loopSeamless ? (0.5 - 0.5 * cos(loopAngle)) : (sin(clampedTime * 0.35) * 0.5 + 0.5)
-            let scale = 1.0 + project.cameraZoomAmount * zoomWave * camEnv
-            let panX = sin(loopAngle) * project.cameraPanX * renderSize.width * camEnv
-            let panY = cos(loopAngle * 0.5) * project.cameraPanY * renderSize.height * camEnv
-
-            ctx.translateBy(x: renderSize.width * 0.5 + panX, y: renderSize.height * 0.5 + panY)
-            ctx.scaleBy(x: scale, y: scale)
+        let cam = Self.cameraParameters(project: project, time: clampedTime)
+        if abs(cam.scale - 1.0) > 0.0001 || abs(cam.panNormX) > 0.0001 || abs(cam.panNormY) > 0.0001 {
+            ctx.translateBy(
+                x: renderSize.width * (0.5 + cam.panNormX),
+                y: renderSize.height * (0.5 + cam.panNormY)
+            )
+            ctx.scaleBy(x: cam.scale, y: cam.scale)
             ctx.translateBy(x: -renderSize.width * 0.5, y: -renderSize.height * 0.5)
         }
 
@@ -224,7 +279,8 @@ public final class SceneRenderer: @unchecked Sendable {
                 project: project,
                 time: clampedTime,
                 lightning: lightning,
-                envelope: lightEnv
+                envelope: lightEnv,
+                voiceLevel: voiceLevel
             )
         }
 
@@ -245,10 +301,23 @@ public final class SceneRenderer: @unchecked Sendable {
         // 9. Post-Processing: Vignette, Scanlines & Film Grain
         drawVignetteAndFilmLook(in: ctx, size: renderSize, project: project, time: clampedTime)
 
-        // 10. Study Video Overlay (Title, Animated EQ Bars, Countdown Timer)
+        // 10. Study Video Overlay (audio-reactive EQ bars + timer; auto-positioned away from subtitles)
         let overlayEnv = project.trackEnvelope("overlay", normalizedTime: u)
         if project.overlayEnabled && overlayEnv > 0.001 {
-            drawStudyOverlay(in: ctx, size: renderSize, project: project, time: clampedTime, envelope: overlayEnv)
+            drawStudyOverlay(
+                in: ctx,
+                size: renderSize,
+                project: project,
+                time: clampedTime,
+                envelope: overlayEnv,
+                voiceLevel: voiceLevel
+            )
+        }
+
+        // 11. Timed Cinema Subtitles (100% synced to master timestamp & voice cue duration)
+        let subEnv = project.trackEnvelope("subtitles", normalizedTime: u)
+        if project.subtitlesEnabled && subEnv > 0.001 {
+            drawSubtitles(in: ctx, size: renderSize, project: project, time: clampedTime, envelope: subEnv)
         }
 
         guard let rawImage = ctx.makeImage() else { return nil }
@@ -266,7 +335,28 @@ public final class SceneRenderer: @unchecked Sendable {
         path.closeSubpath()
     }
 
-    // MARK: - Window Rain & Lightning (Zero-Leak Transparency Layer Masking)
+    private func buildForegroundWindowCutoutPath(size: CGSize) -> CGMutablePath {
+        let cutoutPath = CGMutablePath()
+        addPolygon(laptopBezelNorm, to: cutoutPath, size: size)
+        addPolygon(deskLampBarNorm, to: cutoutPath, size: size)
+        // Bunny nightlight silhouette
+        cutoutPath.addEllipse(in: CGRect(
+            x: 0.540 * size.width, y: 0.468 * size.height,
+            width: 0.048 * size.width, height: 0.114 * size.height
+        ))
+        // Plant pot & leafy crown silhouette
+        cutoutPath.addRect(CGRect(
+            x: 0.646 * size.width, y: 0.515 * size.height,
+            width: 0.050 * size.width, height: 0.075 * size.height
+        ))
+        cutoutPath.addEllipse(in: CGRect(
+            x: 0.618 * size.width, y: 0.375 * size.height,
+            width: 0.095 * size.width, height: 0.145 * size.height
+        ))
+        return cutoutPath
+    }
+
+    // MARK: - Window Rain & Lightning (Zero-Leak Screen-Blended Transparency Layers)
 
     private func drawWindowRainAndStorm(
         in ctx: CGContext,
@@ -278,27 +368,35 @@ public final class SceneRenderer: @unchecked Sendable {
     ) {
         ctx.saveGState()
 
-        // Step A: Clip strictly to left + right window glass panes (non-zero winding)
         let windowPath = CGMutablePath()
         addPolygon(leftPaneNorm, to: windowPath, size: size)
         addPolygon(rightPaneNorm, to: windowPath, size: size)
         ctx.addPath(windowPath)
         ctx.clip()
 
-        // Step B: Begin transparency layer so foreground punch-outs clear ONLY the rain layer
+        let cutoutPath = buildForegroundWindowCutoutPath(size: size)
+
+        // Pass 1: Cool night-sky tint (normal blend layer with clean foreground cutout)
+        if project.nightBlueBoost > 0.01 {
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(envelope))
+            ctx.beginTransparencyLayer(auxiliaryInfo: nil)
+            ctx.setFillColor(CGColor(red: 0.06, green: 0.18, blue: 0.48, alpha: project.nightBlueBoost * 0.36))
+            ctx.fill(CGRect(x: 0.55 * size.width, y: 0, width: 0.45 * size.width, height: 0.60 * size.height))
+            ctx.setBlendMode(.clear)
+            ctx.addPath(cutoutPath)
+            ctx.fillPath()
+            ctx.endTransparencyLayer()
+            ctx.restoreGState()
+        }
+
+        // Pass 2: Additive Screen layer for mist, lightning flash, rain streaks, and glass droplets
+        ctx.saveGState()
+        ctx.setBlendMode(.screen)
         ctx.setAlpha(CGFloat(envelope))
         ctx.beginTransparencyLayer(auxiliaryInfo: nil)
 
-        // Deep cool night tint over window glass
-        if project.nightBlueBoost > 0.01 {
-            ctx.setBlendMode(.normal)
-            ctx.setFillColor(CGColor(red: 0.07, green: 0.20, blue: 0.51, alpha: project.nightBlueBoost * 0.36))
-            ctx.fill(CGRect(x: 0.55 * size.width, y: 0, width: 0.45 * size.width, height: 0.60 * size.height))
-        }
-
-        // Condensation mist near bottom sill
         if project.glassMist > 0.01 {
-            ctx.setBlendMode(.screen)
             let colors = [
                 CGColor(red: 0.60, green: 0.78, blue: 1.0, alpha: project.glassMist * 0.32),
                 CGColor(red: 0.35, green: 0.55, blue: 0.85, alpha: 0.0)
@@ -313,15 +411,11 @@ public final class SceneRenderer: @unchecked Sendable {
             }
         }
 
-        // Lightning sheet flash outside the window
         if lightning > 0.01 {
-            ctx.setBlendMode(.screen)
             ctx.setFillColor(CGColor(red: 0.80, green: 0.90, blue: 1.0, alpha: lightning * 0.65))
             ctx.fill(CGRect(x: 0.55 * size.width, y: 0, width: 0.45 * size.width, height: 0.60 * size.height))
         }
 
-        // Animated falling rain streaks (depth-layered)
-        ctx.setBlendMode(.screen)
         ctx.setLineCap(.round)
         let rainCount = Int(65 + project.rainIntensity * 230)
         let windDX = tan(project.rainWindAngle)
@@ -348,7 +442,6 @@ public final class SceneRenderer: @unchecked Sendable {
             ctx.strokePath()
         }
 
-        // Sliding raindrop beads & moisture trails on glass
         if project.glassDropsEnabled && project.glassDropsDensity > 0.02 {
             let dropCount = Int(24 + project.glassDropsDensity * 96)
             for i in 0..<dropCount {
@@ -372,29 +465,14 @@ public final class SceneRenderer: @unchecked Sendable {
             }
         }
 
-        // Step C: Punch out foreground objects overlapping the window cleanly using .clear
+        // Punch out foreground objects overlapping the window
         ctx.setBlendMode(.clear)
-        let cutoutPath = CGMutablePath()
-        addPolygon(laptopBezelNorm, to: cutoutPath, size: size)
-        addPolygon(deskLampBarNorm, to: cutoutPath, size: size)
-        // Bunny nightlight silhouette
-        cutoutPath.addEllipse(in: CGRect(
-            x: 0.540 * size.width, y: 0.468 * size.height,
-            width: 0.048 * size.width, height: 0.114 * size.height
-        ))
-        // Plant pot & leafy crown silhouette
-        cutoutPath.addRect(CGRect(
-            x: 0.646 * size.width, y: 0.515 * size.height,
-            width: 0.050 * size.width, height: 0.075 * size.height
-        ))
-        cutoutPath.addEllipse(in: CGRect(
-            x: 0.618 * size.width, y: 0.375 * size.height,
-            width: 0.095 * size.width, height: 0.145 * size.height
-        ))
         ctx.addPath(cutoutPath)
         ctx.fillPath()
 
         ctx.endTransparencyLayer()
+        ctx.restoreGState()
+
         ctx.restoreGState()
     }
 
@@ -406,12 +484,14 @@ public final class SceneRenderer: @unchecked Sendable {
         project: SceneProject,
         time: Double,
         lightning: Double,
-        envelope: Double
+        envelope: Double,
+        voiceLevel: Float
     ) {
-        // Desk Lamp Glow
+        // Desk Lamp Glow (subtle gentle warmth boost synced softly when voice speaks)
         if project.deskLampEnabled && project.deskLampIntensity > 0.01 && envelope > 0.001 {
             let flicker = 1.0 - project.deskLampFlicker * 0.14 * (0.5 + 0.5 * sin(time * 7.3) * cos(time * 3.1))
-            let strength = project.deskLampIntensity * flicker * envelope
+            let voiceLift = 1.0 + Double(voiceLevel) * 0.08
+            let strength = project.deskLampIntensity * flicker * envelope * voiceLift
             let warmG = 0.90 - project.deskLampWarmth * 0.18
             let warmB = 0.70 - project.deskLampWarmth * 0.43
 
@@ -420,8 +500,8 @@ public final class SceneRenderer: @unchecked Sendable {
 
             let barCenter = CGPoint(x: 0.589 * size.width, y: 0.324 * size.height)
             let colors = [
-                CGColor(red: 1.0, green: warmG, blue: warmB, alpha: 0.44 * strength),
-                CGColor(red: 1.0, green: warmG * 0.88, blue: warmB * 0.65, alpha: 0.15 * strength),
+                CGColor(red: 1.0, green: warmG, blue: warmB, alpha: min(0.65, 0.44 * strength)),
+                CGColor(red: 1.0, green: warmG * 0.88, blue: warmB * 0.65, alpha: min(0.28, 0.15 * strength)),
                 CGColor(red: 1.0, green: 0.70, blue: 0.30, alpha: 0.0)
             ] as CFArray
             if let grad = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0.0, 0.45, 1.0]) {
@@ -439,7 +519,7 @@ public final class SceneRenderer: @unchecked Sendable {
         // Bunny Nightlight Breathing Pulse
         if project.bunnyLampEnabled && project.bunnyLampPulse > 0.01 && envelope > 0.001 {
             let pulse = 0.55 + 0.45 * sin(time * 2.1 * project.bunnyLampSpeed)
-            let alpha = (0.14 + 0.25 * pulse) * project.bunnyLampPulse * envelope
+            let alpha = min(0.60, (0.14 + 0.25 * pulse + Double(voiceLevel) * 0.08) * project.bunnyLampPulse * envelope)
             let center = CGPoint(x: 0.564 * size.width, y: 0.538 * size.height)
             let colors = [
                 CGColor(red: 1.0, green: 0.91, blue: 0.52, alpha: alpha),
@@ -612,7 +692,6 @@ public final class SceneRenderer: @unchecked Sendable {
             ctx.strokePath()
         }
 
-        // Blinking code cursor
         if sin(time * 5.2) > 0 {
             let cx = (pts[0].x + pts[2].x) * 0.5
             let cy = (pts[0].y + pts[2].y) * 0.52
@@ -621,7 +700,6 @@ public final class SceneRenderer: @unchecked Sendable {
         }
         ctx.restoreGState()
 
-        // Soft cool screen reflection onto keyboard/desk
         if project.laptopScreenGlow > 0.05 {
             ctx.saveGState()
             ctx.setBlendMode(.screen)
@@ -642,25 +720,23 @@ public final class SceneRenderer: @unchecked Sendable {
         }
     }
 
-    // MARK: - Thread-Safe CoreText Drawing Helper
+    // MARK: - Thread-Safe CoreText Helpers
 
-    private func drawTextLine(
-        _ text: String,
+    private func measureLineWidth(_ text: String, font: CTFont) -> CGFloat {
+        let attrs: [CFString: Any] = [kCTFontAttributeName: font]
+        let attrStr = CFAttributedStringCreate(kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
+        let line = CTLineCreateWithAttributedString(attrStr)
+        var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+        return CGFloat(CTLineGetTypographicBounds(line, &a, &d, &l))
+    }
+
+    private func drawAttributedLine(
+        _ attrStr: CFAttributedString,
         in ctx: CGContext,
         at point: CGPoint,
-        fontName: String,
-        fontSize: CGFloat,
-        color: CGColor,
         alignment: CTTextAlignment,
         maxWidth: CGFloat? = nil
     ) {
-        guard !text.isEmpty else { return }
-        let ctFont = CTFontCreateWithName(fontName as CFString, fontSize, nil)
-        let attrs: [CFString: Any] = [
-            kCTFontAttributeName: ctFont,
-            kCTForegroundColorAttributeName: color
-        ]
-        let attrStr = CFAttributedStringCreate(kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
         let line = CTLineCreateWithAttributedString(attrStr)
         var ascent: CGFloat = 0
         var descent: CGFloat = 0
@@ -682,13 +758,186 @@ public final class SceneRenderer: @unchecked Sendable {
         default:      xOffset = 0
         }
 
-        // Context is currently y-down; un-flip locally around the baseline point so CoreText draws right-side up
         ctx.saveGState()
         ctx.translateBy(x: point.x + xOffset, y: point.y)
         ctx.scaleBy(x: scaleX, y: -1)
         ctx.textMatrix = .identity
         ctx.textPosition = .zero
         CTLineDraw(line, ctx)
+        ctx.restoreGState()
+    }
+
+    private func drawTextLine(
+        _ text: String,
+        in ctx: CGContext,
+        at point: CGPoint,
+        fontName: String,
+        fontSize: CGFloat,
+        color: CGColor,
+        alignment: CTTextAlignment,
+        maxWidth: CGFloat? = nil
+    ) {
+        guard !text.isEmpty else { return }
+        let ctFont = CTFontCreateWithName(fontName as CFString, fontSize, nil)
+        let attrs: [CFString: Any] = [
+            kCTFontAttributeName: ctFont,
+            kCTForegroundColorAttributeName: color
+        ]
+        let attrStr = CFAttributedStringCreate(kCFAllocatorDefault, text as CFString, attrs as CFDictionary)!
+        drawAttributedLine(attrStr, in: ctx, at: point, alignment: alignment, maxWidth: maxWidth)
+    }
+
+    // MARK: - Timed Cinema Subtitles (Synced Word-by-Word with Voice & Timeline)
+
+    private func drawSubtitles(
+        in ctx: CGContext,
+        size: CGSize,
+        project: SceneProject,
+        time: Double,
+        envelope: Double
+    ) {
+        guard let cue = project.activeSubtitle(at: time) else { return }
+        let text = cue.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+
+        // Smooth fade-in and fade-out at cue boundaries
+        let fadeSec = min(0.14, cue.duration * 0.2)
+        var cueAlpha = 1.0
+        if fadeSec > 0.001 {
+            if time - cue.startTime < fadeSec {
+                cueAlpha = min(cueAlpha, (time - cue.startTime) / fadeSec)
+            }
+            if cue.endTime - time < fadeSec {
+                cueAlpha = min(cueAlpha, (cue.endTime - time) / fadeSec)
+            }
+        }
+        let finalAlpha = max(0, min(1, cueAlpha * envelope))
+        guard finalAlpha > 0.01 else { return }
+
+        let scale = size.width / 1024.0
+        let fontSize = CGFloat(project.subtitleFontSize) * scale
+        let font = CTFontCreateWithName("HelveticaNeue-Medium" as CFString, fontSize, nil)
+        let maxTextWidth = size.width * 0.80
+
+        // Word-wrap into balanced lines while preserving global word index for karaoke highlight
+        let words = text.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        guard !words.isEmpty else { return }
+
+        var wrappedLines: [(words: [String], startWordIndex: Int)] = []
+        var currentWords: [String] = []
+        var currentStartIdx = 0
+
+        for (idx, word) in words.enumerated() {
+            let candidate = (currentWords + [word]).joined(separator: " ")
+            if !currentWords.isEmpty && measureLineWidth(candidate, font: font) > maxTextWidth {
+                wrappedLines.append((currentWords, currentStartIdx))
+                currentWords = [word]
+                currentStartIdx = idx
+            } else {
+                currentWords.append(word)
+            }
+        }
+        if !currentWords.isEmpty {
+            wrappedLines.append((currentWords, currentStartIdx))
+        }
+
+        let lineWidths = wrappedLines.map { measureLineWidth($0.words.joined(separator: " "), font: font) }
+        let widestLine = min(maxTextWidth, lineWidths.max() ?? 0)
+        let lineHeight = fontSize * 1.32
+        let padX = 20.0 * scale
+        let padY = 11.0 * scale
+        let boxW = widestLine + padX * 2.0
+        let boxH = CGFloat(wrappedLines.count) * lineHeight + padY * 1.6
+        let centerY = CGFloat(project.subtitleYPosition) * size.height
+        let boxRect = CGRect(
+            x: (size.width - boxW) * 0.5,
+            y: min(size.height - boxH - 12 * scale, max(12 * scale, centerY - boxH * 0.5)),
+            width: boxW,
+            height: boxH
+        )
+
+        ctx.saveGState()
+        ctx.setAlpha(CGFloat(finalAlpha))
+
+        // Translucent dark cinema subtitle pill
+        if project.subtitleBgOpacity > 0.02 {
+            let pillPath = CGPath(
+                roundedRect: boxRect,
+                cornerWidth: 12 * scale,
+                cornerHeight: 12 * scale,
+                transform: nil
+            )
+            ctx.addPath(pillPath)
+            ctx.setFillColor(CGColor(red: 0.04, green: 0.05, blue: 0.10, alpha: project.subtitleBgOpacity))
+            ctx.fillPath()
+
+            ctx.addPath(pillPath)
+            ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.14 * project.subtitleBgOpacity))
+            ctx.setLineWidth(1.0 * scale)
+            ctx.strokePath()
+        }
+
+        // Determine active spoken word index synced to cue progress
+        let progress = max(0, min(0.999, (time - cue.startTime) / max(0.1, cue.duration)))
+        let activeWordIndex = Int(progress * Double(words.count))
+
+        let whiteColor = CGColor(red: 0.98, green: 0.98, blue: 1.0, alpha: 0.98)
+        let spokenPastColor = CGColor(red: 0.84, green: 0.92, blue: 1.0, alpha: 0.95)
+        let activeHighlightColor = CGColor(red: 1.0, green: 0.86, blue: 0.42, alpha: 1.0)
+        let shadowColor = CGColor(red: 0, green: 0, blue: 0, alpha: 0.85)
+
+        for (lineIdx, entry) in wrappedLines.enumerated() {
+            let lineStr = entry.words.joined(separator: " ")
+            let baselineY = boxRect.minY + padY + CGFloat(lineIdx) * lineHeight + fontSize * 0.84
+
+            // Crisp drop shadow for contrast even with transparent background
+            drawTextLine(
+                lineStr,
+                in: ctx,
+                at: CGPoint(x: size.width * 0.5 + 1.2 * scale, y: baselineY + 1.5 * scale),
+                fontName: "HelveticaNeue-Medium",
+                fontSize: fontSize,
+                color: shadowColor,
+                alignment: .center,
+                maxWidth: maxTextWidth
+            )
+
+            // Foreground text with optional active spoken word highlight
+            let mutable = CFAttributedStringCreateMutable(kCFAllocatorDefault, 0)!
+            var cursorUtf16 = 0
+            for (wOffset, word) in entry.words.enumerated() {
+                let globalWordIdx = entry.startWordIndex + wOffset
+                let token = wOffset == 0 ? word : " " + word
+                let wordColor: CGColor
+                if project.subtitleHighlightWord {
+                    if globalWordIdx == activeWordIndex {
+                        wordColor = activeHighlightColor
+                    } else if globalWordIdx < activeWordIndex {
+                        wordColor = spokenPastColor
+                    } else {
+                        wordColor = whiteColor
+                    }
+                } else {
+                    wordColor = whiteColor
+                }
+                let attrs: [CFString: Any] = [
+                    kCTFontAttributeName: font,
+                    kCTForegroundColorAttributeName: wordColor
+                ]
+                let piece = CFAttributedStringCreate(kCFAllocatorDefault, token as CFString, attrs as CFDictionary)!
+                CFAttributedStringReplaceAttributedString(mutable, CFRange(location: cursorUtf16, length: 0), piece)
+                cursorUtf16 += (token as NSString).length
+            }
+
+            drawAttributedLine(
+                mutable,
+                in: ctx,
+                at: CGPoint(x: size.width * 0.5, y: baselineY),
+                alignment: .center,
+                maxWidth: maxTextWidth
+            )
+        }
+
         ctx.restoreGState()
     }
 
@@ -706,7 +955,6 @@ public final class SceneRenderer: @unchecked Sendable {
         ctx.addPath(path)
         ctx.clip()
 
-        // Warm off-white poster paper gradient matching room wall lighting
         let colors = [
             CGColor(red: 0.87, green: 0.82, blue: 0.86, alpha: 1.0),
             CGColor(red: 0.96, green: 0.89, blue: 0.85, alpha: 1.0)
@@ -715,7 +963,6 @@ public final class SceneRenderer: @unchecked Sendable {
             ctx.drawLinearGradient(grad, start: pts[0], end: pts[2], options: [])
         }
 
-        // Apply wall perspective shear matching the angled bedroom wall
         let cx = (pts[0].x + pts[1].x) * 0.5
         let cy = (pts[0].y + pts[3].y) * 0.5
         let posterW = pts[1].x - pts[0].x
@@ -724,7 +971,7 @@ public final class SceneRenderer: @unchecked Sendable {
         let inkColor = CGColor(red: 0.17, green: 0.14, blue: 0.22, alpha: 0.92)
 
         ctx.translateBy(x: cx, y: cy)
-        ctx.concatenate(CGAffineTransform(a: 1, b: 0.11, c: 0, d: 1, tx: 0, ty: 0))
+        ctx.concatenate(CGAffineTransform(a: 1, b: 0.13, c: 0, d: 1, tx: 0, ty: 0))
 
         let lines = [project.posterLine1, project.posterLine2, project.posterLine3]
         for (idx, line) in lines.enumerated() {
@@ -834,7 +1081,6 @@ public final class SceneRenderer: @unchecked Sendable {
             ctx.restoreGState()
         }
 
-        // Animated subtle film grain using pre-generated tile
         if project.filmGrain > 0.01, let tile = grainTile {
             ctx.saveGState()
             ctx.setBlendMode(.overlay)
@@ -855,20 +1101,23 @@ public final class SceneRenderer: @unchecked Sendable {
         }
     }
 
-    // MARK: - Study Video Overlay (Thread-Safe CoreText + Animated EQ Bars)
+    // MARK: - Study Video Overlay (Audio-Reactive & Auto-Positioned Away From Subtitles)
 
     private func drawStudyOverlay(
         in ctx: CGContext,
         size: CGSize,
         project: SceneProject,
         time: Double,
-        envelope: Double
+        envelope: Double,
+        voiceLevel: Float
     ) {
         let scale = size.width / 1024.0
-        let pad = 22.0 * scale
+        let pad = 20.0 * scale
         let boxW = 304.0 * scale
-        let boxH = 68.0 * scale
-        let rect = CGRect(x: pad, y: size.height - boxH - pad, width: boxW, height: boxH)
+        let boxH = 66.0 * scale
+        // Automatically move Study Badge to top-left when bottom subtitles are enabled so they never collide!
+        let originY = project.subtitlesEnabled ? pad : (size.height - boxH - pad)
+        let rect = CGRect(x: pad, y: originY, width: boxW, height: boxH)
 
         ctx.saveGState()
         ctx.setAlpha(CGFloat(envelope))
@@ -882,10 +1131,12 @@ public final class SceneRenderer: @unchecked Sendable {
         ctx.setLineWidth(1.0 * scale)
         ctx.strokePath()
 
-        // Animated mini lo-fi audio waveform bars
+        // Audio-reactive waveform bars driven by actual voice energy + ambient rain rhythm
+        let energy = max(0.18, Double(voiceLevel))
         ctx.setFillColor(CGColor(red: 0.22, green: 0.74, blue: 0.97, alpha: 0.95))
         for i in 0..<4 {
-            let barH = (6.0 + abs(sin(time * 4.5 + Double(i) * 1.1)) * 13.0) * scale
+            let wave = abs(sin(time * (4.5 + Double(i) * 0.9) + Double(i) * 1.1))
+            let barH = (5.0 + wave * 18.0 * energy) * scale
             let bx = rect.minX + (16.0 + Double(i) * 5.5) * scale
             let by = rect.midY - barH * 0.5
             ctx.fill(CGRect(x: bx, y: by, width: 3.0 * scale, height: barH))
@@ -894,7 +1145,7 @@ public final class SceneRenderer: @unchecked Sendable {
         drawTextLine(
             project.overlayTitle,
             in: ctx,
-            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 28 * scale),
+            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 27 * scale),
             fontName: "HelveticaNeue-Medium",
             fontSize: 15 * scale,
             color: CGColor(red: 1, green: 1, blue: 1, alpha: 0.98),
@@ -914,7 +1165,7 @@ public final class SceneRenderer: @unchecked Sendable {
         drawTextLine(
             subtitleText,
             in: ctx,
-            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 50 * scale),
+            at: CGPoint(x: rect.minX + 46 * scale, y: rect.minY + 48 * scale),
             fontName: "Menlo-Regular",
             fontSize: 11.5 * scale,
             color: CGColor(red: 0.88, green: 0.91, blue: 0.95, alpha: 0.88),

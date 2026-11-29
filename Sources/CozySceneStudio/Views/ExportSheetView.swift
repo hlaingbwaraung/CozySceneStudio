@@ -6,11 +6,13 @@ import UniformTypeIdentifiers
 struct ExportSheetView: View {
     let baseImage: CGImage
     @Binding var project: SceneProject
+    let voiceTrack: VoiceAudioTrack?
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedFormat: VideoExporter.ExportFormat = .mp4H264
     @State private var resolutionPreset: Int = 1 // 0=720p, 1=1080p, 2=4K, 3=Source Native
     @State private var includeAudio: Bool = true
+    @State private var exportCompanionSRT: Bool = true
     @State private var isExporting: Bool = false
     @State private var progress: Double = 0
     @State private var exportedURL: URL?
@@ -41,7 +43,7 @@ struct ExportSheetView: View {
                 VStack(alignment: .leading) {
                     Text("Export Study Room Video")
                         .font(.headline)
-                    Text("Native AVFoundation video & stereo ambient audio export")
+                    Text("Synced Voice, Scene, Ambience & Subtitles via AVFoundation")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -81,15 +83,25 @@ struct ExportSheetView: View {
                     Text("30 seconds").tag(30.0)
                     Text("60 seconds").tag(60.0)
                 }
-                Toggle("Include Synthesized Rain & Lo-Fi Audio", isOn: $includeAudio)
+                Toggle("Include Synced Voice & Rain Ambience Audio", isOn: $includeAudio)
+                Toggle("Also Save Matching .srt Subtitle File", isOn: $exportCompanionSRT)
             }
             .disabled(isExporting)
+
+            // Sync Summary Pill
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.seal.fill")
+                    .foregroundStyle(.cyan)
+                Text(syncSummaryText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
 
             if isExporting {
                 VStack(alignment: .leading, spacing: 6) {
                     ProgressView(value: progress)
                     HStack {
-                        Text("Rendering & encoding… \(Int(progress * 100))%")
+                        Text("Rendering & muxing… \(Int(progress * 100))%")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                         Spacer()
@@ -139,7 +151,13 @@ struct ExportSheetView: View {
             }
         }
         .padding(20)
-        .frame(width: 450)
+        .frame(width: 470)
+    }
+
+    private var syncSummaryText: String {
+        let voicePart = (project.voiceEnabled && voiceTrack != nil) ? "Voice (\(voiceTrack!.sourceDescription))" : "Rain/Lo-Fi Ambience"
+        let subPart = project.subtitlesEnabled ? "\(project.subtitles.count) burned-in subtitles" : "subtitles off"
+        return "Synced export: \(voicePart) + \(subPart)"
     }
 
     private func chooseDestinationAndExport() {
@@ -161,7 +179,9 @@ struct ExportSheetView: View {
 
         let format = selectedFormat
         let audio = includeAudio
+        let writeSRT = exportCompanionSRT && !exportProject.subtitles.isEmpty
         let image = baseImage
+        let vTrack = voiceTrack
 
         exportTask = Task.detached(priority: .userInitiated) {
             do {
@@ -169,6 +189,7 @@ struct ExportSheetView: View {
                 try await exporter.export(
                     baseImage: image,
                     project: exportProject,
+                    voiceTrack: vTrack,
                     format: format,
                     includeAudio: audio,
                     outputURL: url
@@ -176,6 +197,11 @@ struct ExportSheetView: View {
                     Task { @MainActor in
                         progress = pct
                     }
+                }
+                if writeSRT {
+                    let srtURL = url.deletingPathExtension().appendingPathExtension("srt")
+                    let srtContent = SubtitleSRT.format(exportProject.subtitles)
+                    try? srtContent.write(to: srtURL, atomically: true, encoding: .utf8)
                 }
                 await MainActor.run {
                     isExporting = false

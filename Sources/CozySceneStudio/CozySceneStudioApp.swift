@@ -9,7 +9,7 @@ struct CozySceneStudioApp: App {
     var body: some Scene {
         WindowGroup("CozyScene Studio") {
             StudioView(controller: controller)
-                .frame(minWidth: 1120, minHeight: 720)
+                .frame(minWidth: 1160, minHeight: 760)
                 .preferredColorScheme(.dark)
                 .onAppear {
                     NSApp.setActivationPolicy(.regular)
@@ -24,6 +24,15 @@ struct CozySceneStudioApp: App {
                     controller.openImagePanel()
                 }
                 .keyboardShortcut("i", modifiers: [.command])
+
+                Button("Import Voice / Audio Track…") {
+                    controller.importCustomVoiceFile()
+                }
+                .keyboardShortcut("a", modifiers: [.command, .shift])
+
+                Button("Import Subtitles (.srt)…") {
+                    controller.importSRTFile()
+                }
 
                 Divider()
 
@@ -44,10 +53,29 @@ struct CozySceneStudioApp: App {
                 }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
 
+                Button("Export Subtitles (.srt)…") {
+                    controller.exportSRTFile()
+                }
+
                 Button("Export Video…") {
                     controller.showExportSheet = true
                 }
                 .keyboardShortcut("e", modifiers: [.command])
+            }
+
+            CommandMenu("Voice & Subs") {
+                Button("Generate & Auto-Sync Voice to Subtitles") {
+                    Task { await controller.synthesizeAndSyncVoice(autoAlignTiming: true) }
+                }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+
+                Button("Fit Subtitles to Clip Duration") {
+                    controller.fitSubtitlesToCurrentDuration()
+                }
+
+                Button("Add Subtitle Cue") {
+                    controller.addSubtitleCue()
+                }
             }
 
             CommandMenu("Presets") {

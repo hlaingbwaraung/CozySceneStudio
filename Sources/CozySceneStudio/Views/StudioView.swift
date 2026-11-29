@@ -12,35 +12,20 @@ struct StudioView: View {
                 sidebarView
                     .frame(minWidth: 190, idealWidth: 215, maxWidth: 260)
 
-                // Center Viewport: Live Animated Canvas + Interactive Hotspots
+                // Center Viewport: Live Animated Canvas + Camera-Locked Hotspots
                 viewportView
                     .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
 
-                // Right Inspector: Granular Sliders & Editors
-                InspectorView(
-                    project: $controller.project,
-                    selectedSection: controller.selectedSection,
-                    audioEnabled: $controller.audioEnabled,
-                    onResetSection: { controller.resetSelectedSection() },
-                    onResetAll: { controller.resetAll() }
-                )
-                .frame(minWidth: 260, idealWidth: 295, maxWidth: 350)
+                // Right Inspector: Granular Sliders, Voice Sync & Subtitle Editor
+                InspectorView(controller: controller)
+                    .frame(minWidth: 280, idealWidth: 320, maxWidth: 390)
             }
 
             Divider()
 
-            // Bottom Multi-Track Video Timeline
-            TimelineViewPanel(
-                project: $controller.project,
-                currentTime: Binding(
-                    get: { controller.currentTime },
-                    set: { controller.seek(to: $0) }
-                ),
-                isPlaying: $controller.isPlaying,
-                onSelectSection: { controller.selectedSection = $0 },
-                onSaveFrame: { controller.saveSnapshotPNG() }
-            )
-            .frame(height: 220)
+            // Bottom Multi-Track Video Timeline (with Live Voice Waveform & Subtitle Cues!)
+            TimelineViewPanel(controller: controller)
+                .frame(height: 252)
         }
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
@@ -69,13 +54,21 @@ struct StudioView: View {
             }
 
             ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    Task { await controller.synthesizeAndSyncVoice(autoAlignTiming: true) }
+                } label: {
+                    Label("Sync Voice & Subs", systemImage: "waveform.badge.mic")
+                }
+                .disabled(controller.isSynthesizingVoice)
+                .help("Synthesize spoken voice and auto-align subtitles & scene timeline")
+
                 Toggle(isOn: $controller.showHotspots) {
                     Label("Scene Pins", systemImage: "mappin.and.ellipse")
                 }
 
                 Toggle(isOn: $controller.audioEnabled) {
                     Label(
-                        controller.audioEnabled ? "Ambience On" : "Ambience Muted",
+                        controller.audioEnabled ? "Sound On" : "Sound Off",
                         systemImage: controller.audioEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
                     )
                 }
@@ -101,7 +94,8 @@ struct StudioView: View {
             if let baseImage = controller.baseImage {
                 ExportSheetView(
                     baseImage: baseImage,
-                    project: $controller.project
+                    project: $controller.project,
+                    voiceTrack: controller.voiceTrack
                 )
             }
         }
@@ -130,6 +124,7 @@ struct StudioView: View {
     private func isSectionEnabled(_ section: DetailSection) -> Bool {
         let p = controller.project
         switch section {
+        case .subtitles: return p.subtitlesEnabled || p.voiceEnabled
         case .rain: return p.rainEnabled
         case .lighting: return p.deskLampEnabled || p.bunnyLampEnabled
         case .steam: return p.mugSteamEnabled
@@ -164,10 +159,16 @@ struct StudioView: View {
                         if controller.showHotspots {
                             ForEach(DetailSection.allCases) { section in
                                 if let norm = section.hotspot {
+                                    // Transform hotspot pin by exact live camera zoom/pan so pins stay glued to scene objects!
+                                    let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
+                                        norm,
+                                        project: controller.project,
+                                        time: controller.currentTime
+                                    )
                                     hotspotPin(for: section)
                                         .position(
-                                            x: fitted.minX + norm.x * fitted.width,
-                                            y: fitted.minY + norm.y * fitted.height
+                                            x: fitted.minX + mapped.x * fitted.width,
+                                            y: fitted.minY + mapped.y * fitted.height
                                         )
                                 }
                             }
@@ -183,7 +184,6 @@ struct StudioView: View {
                 )
             }
 
-            // Floating status toast
             if let toast = controller.statusToast {
                 VStack {
                     Spacer()
