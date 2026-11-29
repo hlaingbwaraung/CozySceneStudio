@@ -404,7 +404,7 @@ public final class SceneRenderer: @unchecked Sendable {
         guard !text.isEmpty else { return }
 
         let scale = size.width / 1024.0
-        let mugColor = project.mugEdit.enabled ? project.mugEdit.color : RGBColor(hex: 0xF39FB6)
+        let mugColor = project.mugEdit.enabled ? project.mugEdit.color : SceneColor(hex: 0xF39FB6)
 
         ctx.saveGState()
         // Smoothly cover the bunny decal on the mug front with the matching mug body color
@@ -617,11 +617,11 @@ public final class SceneRenderer: @unchecked Sendable {
             let voiceLift = 1.0 + Double(voiceLevel) * 0.08
             let strength = project.deskLampIntensity * flicker * envelope * voiceLift
 
-            let lampCol: RGBColor
+            let lampCol: SceneColor
             if project.deskLampCustomColorEnabled {
                 lampCol = project.deskLampColor
             } else {
-                lampCol = RGBColor(
+                lampCol = SceneColor(
                     r: 1.0,
                     g: 0.90 - project.deskLampWarmth * 0.18,
                     b: 0.70 - project.deskLampWarmth * 0.43
@@ -1114,8 +1114,8 @@ public final class SceneRenderer: @unchecked Sendable {
         ctx.clip()
 
         let bg = project.posterBgColor
-        let topCol = RGBColor(r: bg.r * 0.92, g: bg.g * 0.90, b: min(1.0, bg.b * 0.96))
-        let botCol = RGBColor(r: min(1.0, bg.r * 1.04), g: min(1.0, bg.g * 1.02), b: bg.b * 0.96)
+        let topCol = SceneColor(r: bg.r * 0.92, g: bg.g * 0.90, b: min(1.0, bg.b * 0.96))
+        let botCol = SceneColor(r: min(1.0, bg.r * 1.04), g: min(1.0, bg.g * 1.02), b: bg.b * 0.96)
         let colors = [topCol.cgColor(alpha: 1.0), botCol.cgColor(alpha: 1.0)] as CFArray
         if let grad = CGGradient(colorsSpace: colorSpace, colors: colors, locations: [0, 1]) {
             ctx.drawLinearGradient(grad, start: pts[0], end: pts[2], options: [])

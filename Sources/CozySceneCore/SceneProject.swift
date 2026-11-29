@@ -92,7 +92,7 @@ public enum CozySceneResources {
 }
 
 /// Codable & Sendable RGB color used across all editable scene items, text, lights, and overlays.
-public struct RGBColor: Codable, Equatable, Sendable {
+public struct SceneColor: Codable, Equatable, Sendable {
     public var r: Double
     public var g: Double
     public var b: Double
@@ -132,10 +132,10 @@ public struct RGBColor: Codable, Equatable, Sendable {
 /// Color customization settings for any recolorable item in the study room.
 public struct ItemColorEdit: Codable, Equatable, Sendable {
     public var enabled: Bool
-    public var color: RGBColor
+    public var color: SceneColor
     public var strength: Double // 0...1
 
-    public init(enabled: Bool = false, color: RGBColor, strength: Double = 0.78) {
+    public init(enabled: Bool = false, color: SceneColor, strength: Double = 0.78) {
         self.enabled = enabled
         self.color = color
         self.strength = max(0, min(1, strength))
@@ -235,22 +235,22 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var loopSeamless: Bool = true
 
     // MARK: - Per-Item Room Color Editors
-    public var beddingEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xF472B6), strength: 0.80)
-    public var teddyEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xFDE68A), strength: 0.72)
-    public var sweaterEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x86EFAC), strength: 0.76)
-    public var chairEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x93C5FD), strength: 0.72)
-    public var curtainsEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xC4B5FD), strength: 0.75)
-    public var wallEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xFED7AA), strength: 0.68)
-    public var deskEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0xB45309), strength: 0.65)
-    public var mugEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: RGBColor(hex: 0x38BDF8), strength: 0.85)
+    public var beddingEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xF472B6), strength: 0.80)
+    public var teddyEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xFDE68A), strength: 0.72)
+    public var sweaterEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0x86EFAC), strength: 0.76)
+    public var chairEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0x93C5FD), strength: 0.72)
+    public var curtainsEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xC4B5FD), strength: 0.75)
+    public var wallEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xFED7AA), strength: 0.68)
+    public var deskEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xB45309), strength: 0.65)
+    public var mugEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0x38BDF8), strength: 0.85)
 
     // MARK: - Window Rain & Storm (Masked Strictly Outside Window Glass!)
     public var rainEnabled: Bool = true
     public var rainIntensity: Double = 0.72
     public var rainSpeed: Double = 1.0
     public var rainWindAngle: Double = -0.14
-    public var rainColor: RGBColor = RGBColor(hex: 0xC2E4FF)
-    public var skyTintColor: RGBColor = RGBColor(hex: 0x103082)
+    public var rainColor: SceneColor = SceneColor(hex: 0xC2E4FF)
+    public var skyTintColor: SceneColor = SceneColor(hex: 0x103082)
     public var glassDropsEnabled: Bool = true
     public var glassDropsDensity: Double = 0.65
     public var glassMist: Double = 0.18
@@ -262,40 +262,40 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var deskLampIntensity: Double = 0.72
     public var deskLampWarmth: Double = 0.75
     public var deskLampCustomColorEnabled: Bool = false
-    public var deskLampColor: RGBColor = RGBColor(hex: 0xFFCC78)
+    public var deskLampColor: SceneColor = SceneColor(hex: 0xFFCC78)
     public var deskLampFlicker: Double = 0.14
 
     public var bunnyLampEnabled: Bool = true
     public var bunnyLampPulse: Double = 0.68
     public var bunnyLampSpeed: Double = 1.0
-    public var bunnyLampColor: RGBColor = RGBColor(hex: 0xFFE885)
+    public var bunnyLampColor: SceneColor = SceneColor(hex: 0xFFE885)
 
     public var apartmentLightsEnabled: Bool = true
     public var apartmentLightsActivity: Double = 0.65
-    public var apartmentLightsColor: RGBColor = RGBColor(hex: 0xFFD475)
+    public var apartmentLightsColor: SceneColor = SceneColor(hex: 0xFFD475)
 
     // MARK: - Mug Steam & Custom Mug Text
     public var mugSteamEnabled: Bool = true
     public var mugSteamDensity: Double = 0.76
     public var mugSteamSpeed: Double = 1.0
-    public var mugSteamColor: RGBColor = RGBColor(hex: 0xFFF5F0)
+    public var mugSteamColor: SceneColor = SceneColor(hex: 0xFFF5F0)
     public var mugCustomTextEnabled: Bool = false
     public var mugText: String = "COZY"
-    public var mugTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
+    public var mugTextColor: SceneColor = SceneColor(hex: 0xFFFFFF)
 
     // MARK: - Laptop Screen (Custom Code Text + Colors!)
     public var laptopAnimEnabled: Bool = true
     public var laptopScrollSpeed: Double = 0.68
     public var laptopScreenGlow: Double = 0.60
-    public var laptopCodeColor: RGBColor = RGBColor(hex: 0x73C7FF)
+    public var laptopCodeColor: SceneColor = SceneColor(hex: 0x73C7FF)
     public var laptopCustomTextEnabled: Bool = false
-    public var laptopBgColor: RGBColor = RGBColor(hex: 0x161E34)
+    public var laptopBgColor: SceneColor = SceneColor(hex: 0x161E34)
     public var laptopCustomText: String = "import CozyScene\n// Late Night Focus\nlet mood = \"Rainy\"\nstudy(hours: 2)\nachieveDreams()"
 
     // MARK: - Dust & Bokeh
     public var dustMotesEnabled: Bool = true
     public var dustMotesDensity: Double = 0.58
-    public var dustMotesColor: RGBColor = RGBColor(hex: 0xFFEBB2)
+    public var dustMotesColor: SceneColor = SceneColor(hex: 0xFFEBB2)
 
     // MARK: - Wall Poster Text & Color Editor
     public var customPosterEnabled: Bool = false
@@ -303,8 +303,8 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var posterLine2: String = "Study Hard"
     public var posterLine3: String = "Achieve More"
     public var posterSymbol: String = "♡"
-    public var posterBgColor: RGBColor = RGBColor(hex: 0xEFE0DE)
-    public var posterTextColor: RGBColor = RGBColor(hex: 0x2B2438)
+    public var posterBgColor: SceneColor = SceneColor(hex: 0xEFE0DE)
+    public var posterTextColor: SceneColor = SceneColor(hex: 0x2B2438)
 
     // MARK: - Synced Subtitles & Voice Narration
     public var subtitlesEnabled: Bool = true
@@ -312,9 +312,9 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var subtitleYPosition: Double = 0.89
     public var subtitleBgOpacity: Double = 0.72
     public var subtitleHighlightWord: Bool = true
-    public var subtitleTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
-    public var subtitleHighlightColor: RGBColor = RGBColor(hex: 0xFDE047)
-    public var subtitleBgColor: RGBColor = RGBColor(hex: 0x0A0C18)
+    public var subtitleTextColor: SceneColor = SceneColor(hex: 0xFFFFFF)
+    public var subtitleHighlightColor: SceneColor = SceneColor(hex: 0xFDE047)
+    public var subtitleBgColor: SceneColor = SceneColor(hex: 0x0A0C18)
     public var subtitles: [SubtitleCue] = SubtitleCue.defaultCozyCues
 
     public var voiceEnabled: Bool = true
@@ -345,8 +345,8 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var overlayEnabled: Bool = false
     public var overlayTitle: String = "Late Night Study Session"
     public var overlaySubtitle: String = "Cozy Rainy Ambience"
-    public var overlayAccentColor: RGBColor = RGBColor(hex: 0x38BDF8)
-    public var overlayTextColor: RGBColor = RGBColor(hex: 0xFFFFFF)
+    public var overlayAccentColor: SceneColor = SceneColor(hex: 0x38BDF8)
+    public var overlayTextColor: SceneColor = SceneColor(hex: 0xFFFFFF)
     public var showLiveTimer: Bool = true
     public var timerStartMinutes: Int = 25
 

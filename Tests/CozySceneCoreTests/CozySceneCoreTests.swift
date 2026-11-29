@@ -162,16 +162,16 @@ final class CozySceneCoreTests: XCTestCase {
         baseProj.bloomStrength = 0
 
         var editedProj = baseProj
-        editedProj.sweaterEdit = ItemColorEdit(enabled: true, color: RGBColor(hex: 0x22C55E), strength: 0.9)
-        editedProj.mugEdit = ItemColorEdit(enabled: true, color: RGBColor(hex: 0x06B6D4), strength: 0.9)
-        editedProj.beddingEdit = ItemColorEdit(enabled: true, color: RGBColor(hex: 0xFB7185), strength: 0.9)
+        editedProj.sweaterEdit = ItemColorEdit(enabled: true, color: SceneColor(hex: 0x22C55E), strength: 0.9)
+        editedProj.mugEdit = ItemColorEdit(enabled: true, color: SceneColor(hex: 0x06B6D4), strength: 0.9)
+        editedProj.beddingEdit = ItemColorEdit(enabled: true, color: SceneColor(hex: 0xFB7185), strength: 0.9)
         editedProj.mugCustomTextEnabled = true
         editedProj.mugText = "LOFI"
         editedProj.laptopCustomTextEnabled = true
         editedProj.laptopCustomText = "let cozy = true"
         editedProj.customPosterEnabled = true
-        editedProj.posterBgColor = RGBColor(hex: 0x1E293B)
-        editedProj.posterTextColor = RGBColor(hex: 0xFDE047)
+        editedProj.posterBgColor = SceneColor(hex: 0x1E293B)
+        editedProj.posterTextColor = SceneColor(hex: 0xFDE047)
 
         let clean = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: baseProj, time: 1.0, size: size)))
         let edited = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: editedProj, time: 1.0, size: size)))
@@ -264,8 +264,8 @@ final class CozySceneCoreTests: XCTestCase {
         project.overlayEnabled = true
         project.subtitlesEnabled = true
         project.customPosterEnabled = true
-        project.sweaterEdit = ItemColorEdit(enabled: true, color: RGBColor(hex: 0x86EFAC), strength: 0.78)
-        project.mugEdit = ItemColorEdit(enabled: true, color: RGBColor(hex: 0x38BDF8), strength: 0.85)
+        project.sweaterEdit = ItemColorEdit(enabled: true, color: SceneColor(hex: 0x86EFAC), strength: 0.78)
+        project.mugEdit = ItemColorEdit(enabled: true, color: SceneColor(hex: 0x38BDF8), strength: 0.85)
         project.mugCustomTextEnabled = true
         project.laptopCustomTextEnabled = true
 

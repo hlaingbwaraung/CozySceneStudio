@@ -131,7 +131,7 @@ struct InspectorView: View {
                     .controlSize(.small)
             }
 
-            RGBColorPickerRow(
+            SceneColorPickerRow(
                 title: "Item Color",
                 color: Binding(
                     get: { editBinding.wrappedValue.color },
@@ -160,7 +160,7 @@ struct InspectorView: View {
                 TextField("Mug Label (e.g. COZY)", text: project.mugText)
                     .textFieldStyle(.roundedBorder)
                     .disabled(!controller.project.mugCustomTextEnabled)
-                RGBColorPickerRow(
+                SceneColorPickerRow(
                     title: "Mug Text Color",
                     color: project.mugTextColor,
                     swatches: [0xFFFFFF, 0x1E293B, 0xFDE047, 0xF472B6, 0x38BDF8]
@@ -253,9 +253,9 @@ struct InspectorView: View {
         SliderRow(title: "Subtitle Font Size", value: project.subtitleFontSize, range: 16...40, format: "%.0f pt")
         SliderRow(title: "Vertical Position", value: project.subtitleYPosition, range: 0.72...0.95, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Backdrop Opacity", value: project.subtitleBgOpacity, range: 0...1, format: "%.0f%%", multiplier: 100)
-        RGBColorPickerRow(title: "Subtitle Text Color", color: project.subtitleTextColor, swatches: [0xFFFFFF, 0xFEF08A, 0xBAE6FD, 0xFBCFE8, 0xBBF7D0])
-        RGBColorPickerRow(title: "Active Word Color", color: project.subtitleHighlightColor, swatches: [0xFDE047, 0x38BDF8, 0xF472B6, 0x4ADE80, 0xFB923C])
-        RGBColorPickerRow(title: "Backdrop Color", color: project.subtitleBgColor, swatches: [0x0A0C18, 0x1E1B4B, 0x0F172A, 0x3B0764, 0x000000])
+        SceneColorPickerRow(title: "Subtitle Text Color", color: project.subtitleTextColor, swatches: [0xFFFFFF, 0xFEF08A, 0xBAE6FD, 0xFBCFE8, 0xBBF7D0])
+        SceneColorPickerRow(title: "Active Word Color", color: project.subtitleHighlightColor, swatches: [0xFDE047, 0x38BDF8, 0xF472B6, 0x4ADE80, 0xFB923C])
+        SceneColorPickerRow(title: "Backdrop Color", color: project.subtitleBgColor, swatches: [0x0A0C18, 0x1E1B4B, 0x0F172A, 0x3B0764, 0x000000])
 
         Divider()
 
@@ -353,8 +353,8 @@ struct InspectorView: View {
         SliderRow(title: "Rain Intensity", value: project.rainIntensity, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Fall Speed", value: project.rainSpeed, range: 0.3...2.2, format: "%.2fx")
         SliderRow(title: "Wind Tilt", value: project.rainWindAngle, range: -0.4...0.4, format: "%.0f°", multiplier: 57.2958)
-        RGBColorPickerRow(title: "Rain Drop Color", color: project.rainColor, swatches: [0xC2E4FF, 0xFFFFFF, 0xA5F3FC, 0xDDD6FE, 0xFBCFE8])
-        RGBColorPickerRow(title: "Night Sky Tint", color: project.skyTintColor, swatches: [0x103082, 0x0F172A, 0x3B0764, 0x164E63, 0x312E81])
+        SceneColorPickerRow(title: "Rain Drop Color", color: project.rainColor, swatches: [0xC2E4FF, 0xFFFFFF, 0xA5F3FC, 0xDDD6FE, 0xFBCFE8])
+        SceneColorPickerRow(title: "Night Sky Tint", color: project.skyTintColor, swatches: [0x103082, 0x0F172A, 0x3B0764, 0x164E63, 0x312E81])
         Divider()
         Toggle("Sliding Glass Droplets", isOn: project.glassDropsEnabled)
         SliderRow(title: "Droplet Density", value: project.glassDropsDensity, range: 0...1, format: "%.0f%%", multiplier: 100)
@@ -373,12 +373,12 @@ struct InspectorView: View {
         SliderRow(title: "Lamp Warmth", value: project.deskLampWarmth, range: 0...1, format: "%.0f%%", multiplier: 100)
         Toggle("Custom Desk Lamp Color", isOn: project.deskLampCustomColorEnabled)
         if controller.project.deskLampCustomColorEnabled {
-            RGBColorPickerRow(title: "Desk Lamp Color", color: project.deskLampColor, swatches: [0xFFCC78, 0xFFF7ED, 0xFDA4AF, 0xC4B5FD, 0x67E8F9, 0x86EFAC])
+            SceneColorPickerRow(title: "Desk Lamp Color", color: project.deskLampColor, swatches: [0xFFCC78, 0xFFF7ED, 0xFDA4AF, 0xC4B5FD, 0x67E8F9, 0x86EFAC])
         }
         SliderRow(title: "Subtle Flicker", value: project.deskLampFlicker, range: 0...1, format: "%.0f%%", multiplier: 100)
         Divider()
         Toggle("Bunny Nightlight Pulse", isOn: project.bunnyLampEnabled)
-        RGBColorPickerRow(title: "Bunny Glow Color", color: project.bunnyLampColor, swatches: [0xFFE885, 0xF9A8D4, 0x7DD3FC, 0x86EFAC, 0xDDD6FE, 0xFDBA74])
+        SceneColorPickerRow(title: "Bunny Glow Color", color: project.bunnyLampColor, swatches: [0xFFE885, 0xF9A8D4, 0x7DD3FC, 0x86EFAC, 0xDDD6FE, 0xFDBA74])
         SliderRow(title: "Pulse Glow Strength", value: project.bunnyLampPulse, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Pulse Speed", value: project.bunnyLampSpeed, range: 0.3...2.5, format: "%.2fx")
     }
@@ -388,7 +388,7 @@ struct InspectorView: View {
     @ViewBuilder
     private var steamControls: some View {
         Toggle("Recolor Mug Body", isOn: project.mugEdit.enabled)
-        RGBColorPickerRow(
+        SceneColorPickerRow(
             title: "Mug Color",
             color: Binding(
                 get: { controller.project.mugEdit.color },
@@ -407,11 +407,11 @@ struct InspectorView: View {
         TextField("Mug Text (e.g. COZY, TEA)", text: project.mugText)
             .textFieldStyle(.roundedBorder)
             .disabled(!controller.project.mugCustomTextEnabled)
-        RGBColorPickerRow(title: "Mug Text Color", color: project.mugTextColor, swatches: [0xFFFFFF, 0x1E293B, 0xFDE047, 0xF472B6, 0x38BDF8])
+        SceneColorPickerRow(title: "Mug Text Color", color: project.mugTextColor, swatches: [0xFFFFFF, 0x1E293B, 0xFDE047, 0xF472B6, 0x38BDF8])
 
         Divider()
         Toggle("Rising Mug Steam", isOn: project.mugSteamEnabled)
-        RGBColorPickerRow(title: "Steam Color", color: project.mugSteamColor, swatches: [0xFFF5F0, 0xBAE6FD, 0xFBCFE8, 0xDDD6FE, 0xFEF08A])
+        SceneColorPickerRow(title: "Steam Color", color: project.mugSteamColor, swatches: [0xFFF5F0, 0xBAE6FD, 0xFBCFE8, 0xDDD6FE, 0xFEF08A])
         SliderRow(title: "Steam Density", value: project.mugSteamDensity, range: 0...1, format: "%.0f%%", multiplier: 100)
         SliderRow(title: "Rise Speed", value: project.mugSteamSpeed, range: 0.4...2.0, format: "%.2fx")
     }
@@ -423,10 +423,10 @@ struct InspectorView: View {
         Toggle("Animate Laptop Code", isOn: project.laptopAnimEnabled)
         SliderRow(title: "Code Scroll Speed", value: project.laptopScrollSpeed, range: 0...1.5, format: "%.2fx")
         SliderRow(title: "Screen Glow & Spill", value: project.laptopScreenGlow, range: 0...1, format: "%.0f%%", multiplier: 100)
-        RGBColorPickerRow(title: "Code & Glow Color", color: project.laptopCodeColor, swatches: [0x73C7FF, 0x4ADE80, 0xC084FC, 0xF472B6, 0xFBBF24])
+        SceneColorPickerRow(title: "Code & Glow Color", color: project.laptopCodeColor, swatches: [0x73C7FF, 0x4ADE80, 0xC084FC, 0xF472B6, 0xFBBF24])
         Divider()
         Toggle("Show Custom Screen Text", isOn: project.laptopCustomTextEnabled)
-        RGBColorPickerRow(title: "Screen Background", color: project.laptopBgColor, swatches: [0x161E34, 0x090D16, 0x1E1B4B, 0x062C1E, 0x2B112B])
+        SceneColorPickerRow(title: "Screen Background", color: project.laptopBgColor, swatches: [0x161E34, 0x090D16, 0x1E1B4B, 0x062C1E, 0x2B112B])
         Text("Screen Code / Notes:")
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -454,8 +454,8 @@ struct InspectorView: View {
         .disabled(!controller.project.customPosterEnabled)
 
         Divider()
-        RGBColorPickerRow(title: "Poster Paper Color", color: project.posterBgColor, swatches: [0xEFE0DE, 0xFFFFFF, 0xFEF3C7, 0xE0F2FE, 0xFCE7F3, 0x1E293B])
-        RGBColorPickerRow(title: "Poster Text Color", color: project.posterTextColor, swatches: [0x2B2438, 0x0F172A, 0x9D174D, 0x1D4ED8, 0xFFFFFF, 0xFDE047])
+        SceneColorPickerRow(title: "Poster Paper Color", color: project.posterBgColor, swatches: [0xEFE0DE, 0xFFFFFF, 0xFEF3C7, 0xE0F2FE, 0xFCE7F3, 0x1E293B])
+        SceneColorPickerRow(title: "Poster Text Color", color: project.posterTextColor, swatches: [0x2B2438, 0x0F172A, 0x9D174D, 0x1D4ED8, 0xFFFFFF, 0xFDE047])
     }
 
     // MARK: - City Windows
@@ -463,7 +463,7 @@ struct InspectorView: View {
     @ViewBuilder
     private var cityControls: some View {
         Toggle("Twinkling Apartment Lights", isOn: project.apartmentLightsEnabled)
-        RGBColorPickerRow(title: "Window Glow Color", color: project.apartmentLightsColor, swatches: [0xFFD475, 0xFFF7ED, 0x38BDF8, 0xF472B6, 0xC084FC])
+        SceneColorPickerRow(title: "Window Glow Color", color: project.apartmentLightsColor, swatches: [0xFFD475, 0xFFF7ED, 0x38BDF8, 0xF472B6, 0xC084FC])
         SliderRow(title: "Window Activity", value: project.apartmentLightsActivity, range: 0...1, format: "%.0f%%", multiplier: 100)
     }
 
@@ -472,7 +472,7 @@ struct InspectorView: View {
     @ViewBuilder
     private var particlesControls: some View {
         Toggle("Floating Dust Motes", isOn: project.dustMotesEnabled)
-        RGBColorPickerRow(title: "Particle Color", color: project.dustMotesColor, swatches: [0xFFEBB2, 0xFFFFFF, 0xBAE6FD, 0xFBCFE8, 0xA7F3D0])
+        SceneColorPickerRow(title: "Particle Color", color: project.dustMotesColor, swatches: [0xFFEBB2, 0xFFFFFF, 0xBAE6FD, 0xFBCFE8, 0xA7F3D0])
         SliderRow(title: "Particle Density", value: project.dustMotesDensity, range: 0...1, format: "%.0f%%", multiplier: 100)
     }
 
@@ -512,8 +512,8 @@ struct InspectorView: View {
             .textFieldStyle(.roundedBorder)
         TextField("Subtitle", text: project.overlaySubtitle)
             .textFieldStyle(.roundedBorder)
-        RGBColorPickerRow(title: "Badge Accent Color", color: project.overlayAccentColor, swatches: [0x38BDF8, 0xF472B6, 0x4ADE80, 0xFACC15, 0xC084FC])
-        RGBColorPickerRow(title: "Badge Text Color", color: project.overlayTextColor, swatches: [0xFFFFFF, 0xFEF08A, 0xBAE6FD, 0xFBCFE8])
+        SceneColorPickerRow(title: "Badge Accent Color", color: project.overlayAccentColor, swatches: [0x38BDF8, 0xF472B6, 0x4ADE80, 0xFACC15, 0xC084FC])
+        SceneColorPickerRow(title: "Badge Text Color", color: project.overlayTextColor, swatches: [0xFFFFFF, 0xFEF08A, 0xBAE6FD, 0xFBCFE8])
         Toggle("Countdown Study Timer", isOn: project.showLiveTimer)
         Stepper("Timer Minutes: \(controller.project.timerStartMinutes) min", value: project.timerStartMinutes, in: 5...90, step: 5)
     }
@@ -535,9 +535,9 @@ struct InspectorView: View {
     }
 }
 
-struct RGBColorPickerRow: View {
+struct SceneColorPickerRow: View {
     let title: String
-    @Binding var color: RGBColor
+    @Binding var color: SceneColor
     let swatches: [UInt32]
 
     var body: some View {
@@ -553,7 +553,7 @@ struct RGBColorPickerRow: View {
                     "",
                     selection: Binding(
                         get: { color.swiftUIColor },
-                        set: { color = RGBColor(swiftUIColor: $0) }
+                        set: { color = SceneColor(swiftUIColor: $0) }
                     ),
                     supportsOpacity: false
                 )
@@ -562,7 +562,7 @@ struct RGBColorPickerRow: View {
 
             HStack(spacing: 6) {
                 ForEach(swatches, id: \.self) { hex in
-                    let sw = RGBColor(hex: hex)
+                    let sw = SceneColor(hex: hex)
                     let isMatch = sw.hexString == color.hexString
                     Button {
                         color = sw
