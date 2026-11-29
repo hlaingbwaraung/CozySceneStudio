@@ -137,7 +137,7 @@ final class CozySceneCoreTests: XCTestCase {
     func testVideoExporterProducesSyncedMP4WithVoiceSubtitlesAndAudio() async throws {
         let base = try XCTUnwrap(CozySceneResources.loadDefaultSceneImage())
         var project = SceneProject()
-        project.duration = 1.5
+        project.duration = 3.0
         project.fps = 24
         project.width = 640
         project.height = 360
@@ -145,7 +145,7 @@ final class CozySceneCoreTests: XCTestCase {
         project.subtitlesEnabled = true
         project.customPosterEnabled = true
 
-        let voiceSamples = [Float](repeating: 0.05, count: Int(1.5 * 44_100) * 2)
+        let voiceSamples = [Float](repeating: 0.05, count: Int(3.0 * 44_100) * 2)
         let voiceTrack = VoiceAudioTrack(
             samples: voiceSamples,
             sampleRate: 44_100,
@@ -175,6 +175,6 @@ final class CozySceneCoreTests: XCTestCase {
         XCTAssertEqual(audioTracks.count, 1, "Exported MP4 must contain 1 stereo AAC audio track")
 
         let duration = try await asset.load(.duration)
-        XCTAssertGreaterThan(CMTimeGetSeconds(duration), 1.35)
+        XCTAssertGreaterThan(CMTimeGetSeconds(duration), 2.8)
     }
 }

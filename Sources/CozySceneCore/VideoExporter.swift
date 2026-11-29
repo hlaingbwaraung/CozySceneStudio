@@ -3,8 +3,8 @@ import CoreGraphics
 import CoreMedia
 import Foundation
 
-/// Exports a SceneProject to a native macOS H.264/HEVC MP4 or MOV video with properly interleaved
-/// AAC stereo ambient + voice audio and frame-accurate burned-in subtitles via AVAssetWriter.
+/// Exports a SceneProject to a native macOS H.264/HEVC MP4 or MOV video with deadlock-free
+/// interleaved AAC stereo ambient + voice audio and frame-accurate burned-in subtitles.
 public final class VideoExporter: Sendable {
     public enum ExportFormat: String, CaseIterable, Identifiable, Sendable {
         case mp4H264 = "MP4 (H.264)"
@@ -105,47 +105,63 @@ public final class VideoExporter: Sendable {
             ? try Self.makeStereoFloatFormatDescription(sampleRate: sampleRate)
             : nil
         let totalAudioFrames = (pcmAudio?.count ?? 0) / 2
-        var audioOffsetFrames = 0
         let audioChunkFrames = 4096
 
         let renderer = SceneRenderer()
         let totalVideoFrames = max(1, Int((project.duration * Double(project.fps)).rounded()))
         let renderSize = CGSize(width: exportW, height: exportH)
+        let vOffset = (voiceTrack?.isCustomFile == true) ? project.customAudioOffset : 0.0
 
+        var videoFrameIdx = 0
+        var audioOffsetFrames = 0
+        var videoDone = false
+        var audioDone = (audioInput == nil || pcmAudio == nil || audioFormatDesc == nil || totalAudioFrames == 0)
+
+        // Deadlock-free dual-track interleaved pump loop:
+        // Never blocks waiting on one track while the other track needs data to flush VideoToolbox buffers.
         do {
-            for frameIdx in 0..<totalVideoFrames {
+            while !videoDone || !audioDone {
                 try Task.checkCancellation()
-                try await waitUntilReady(input: videoInput, writer: writer)
+                if writer.status == .failed || writer.status == .cancelled {
+                    throw ExportError.writerFailed(writer.error?.localizedDescription ?? "AVAssetWriter aborted.")
+                }
 
-                let timestamp = Double(frameIdx) / Double(project.fps)
-                let pts = CMTime(value: CMTimeValue(frameIdx), timescale: CMTimeScale(project.fps))
+                var didWork = false
+                let videoTime = Double(videoFrameIdx) / Double(project.fps)
+                let audioTime = Double(audioOffsetFrames) / sampleRate
+                let audioReady = audioInput?.isReadyForMoreMediaData ?? false
 
-                let vOffset = (voiceTrack?.isCustomFile == true) ? project.customAudioOffset : 0.0
-                let vLevel: Float = (project.voiceEnabled && voiceTrack != nil)
-                    ? (voiceTrack?.level(at: timestamp - vOffset) ?? 0)
-                    : 0
+                if !videoDone && videoInput.isReadyForMoreMediaData && (audioDone || !audioReady || videoTime <= audioTime + 0.25) {
+                    let pts = CMTime(value: CMTimeValue(videoFrameIdx), timescale: CMTimeScale(project.fps))
+                    let vLevel: Float = (project.voiceEnabled && voiceTrack != nil)
+                        ? (voiceTrack?.level(at: videoTime - vOffset) ?? 0)
+                        : 0
 
-                if let cgFrame = renderer.renderFrame(
-                    baseImage: baseImage,
-                    project: project,
-                    time: timestamp,
-                    size: renderSize,
-                    voiceLevel: vLevel
-                ),
-                   let pool = adaptor.pixelBufferPool,
-                   let pixelBuffer = Self.makeBGRAPixelBuffer(from: cgFrame, pool: pool, width: exportW, height: exportH) {
-                    if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
-                        throw ExportError.writerFailed(writer.error?.localizedDescription ?? "Failed to append video frame \(frameIdx).")
+                    if let cgFrame = renderer.renderFrame(
+                        baseImage: baseImage,
+                        project: project,
+                        time: videoTime,
+                        size: renderSize,
+                        voiceLevel: vLevel
+                    ),
+                       let pool = adaptor.pixelBufferPool,
+                       let pixelBuffer = Self.makeBGRAPixelBuffer(from: cgFrame, pool: pool, width: exportW, height: exportH) {
+                        if !adaptor.append(pixelBuffer, withPresentationTime: pts) {
+                            throw ExportError.writerFailed(writer.error?.localizedDescription ?? "Failed to append video frame \(videoFrameIdx).")
+                        }
+                    }
+
+                    videoFrameIdx += 1
+                    didWork = true
+                    if videoFrameIdx >= totalVideoFrames {
+                        videoInput.markAsFinished()
+                        videoDone = true
                     }
                 }
 
-                // Interleave audio chunks synchronized up to the current video timestamp
-                if let aInput = audioInput, let pcm = pcmAudio, let fmt = audioFormatDesc {
-                    let targetAudioFrame = min(totalAudioFrames, Int((timestamp + (1.0 / Double(project.fps))) * sampleRate))
-                    while audioOffsetFrames < targetAudioFrame {
-                        try Task.checkCancellation()
-                        try await waitUntilReady(input: aInput, writer: writer)
-                        let count = min(audioChunkFrames, targetAudioFrame - audioOffsetFrames)
+                if !audioDone, let aInput = audioInput, let pcm = pcmAudio, let fmt = audioFormatDesc, aInput.isReadyForMoreMediaData {
+                    if videoDone || !videoInput.isReadyForMoreMediaData || audioTime <= videoTime + 0.25 {
+                        let count = min(audioChunkFrames, totalAudioFrames - audioOffsetFrames)
                         let sb = try Self.makeAudioSampleBuffer(
                             pcm: pcm,
                             frameOffset: audioOffsetFrames,
@@ -157,32 +173,21 @@ public final class VideoExporter: Sendable {
                             throw ExportError.writerFailed(writer.error?.localizedDescription ?? "Failed to append audio samples.")
                         }
                         audioOffsetFrames += count
+                        didWork = true
+                        if audioOffsetFrames >= totalAudioFrames {
+                            aInput.markAsFinished()
+                            audioDone = true
+                        }
                     }
                 }
 
-                progress(Double(frameIdx + 1) / Double(totalVideoFrames) * (includeAudio ? 0.96 : 1.0))
-            }
-
-            videoInput.markAsFinished()
-
-            if let aInput = audioInput, let pcm = pcmAudio, let fmt = audioFormatDesc {
-                while audioOffsetFrames < totalAudioFrames {
-                    try Task.checkCancellation()
-                    try await waitUntilReady(input: aInput, writer: writer)
-                    let count = min(audioChunkFrames, totalAudioFrames - audioOffsetFrames)
-                    let sb = try Self.makeAudioSampleBuffer(
-                        pcm: pcm,
-                        frameOffset: audioOffsetFrames,
-                        frameCount: count,
-                        sampleRate: sampleRate,
-                        formatDesc: fmt
-                    )
-                    if !aInput.append(sb) {
-                        throw ExportError.writerFailed(writer.error?.localizedDescription ?? "Failed to append tail audio.")
-                    }
-                    audioOffsetFrames += count
+                if didWork {
+                    let vFrac = Double(videoFrameIdx) / Double(totalVideoFrames)
+                    let aFrac = totalAudioFrames > 0 ? Double(audioOffsetFrames) / Double(totalAudioFrames) : 1.0
+                    progress(includeAudio ? (vFrac * 0.85 + aFrac * 0.13) : (vFrac * 0.98))
+                } else {
+                    try await Task.sleep(nanoseconds: 2_000_000)
                 }
-                aInput.markAsFinished()
             }
 
             await writer.finishWriting()
@@ -197,16 +202,6 @@ public final class VideoExporter: Sendable {
                 throw ExportError.cancelled
             }
             throw error
-        }
-    }
-
-    private func waitUntilReady(input: AVAssetWriterInput, writer: AVAssetWriter) async throws {
-        while !input.isReadyForMoreMediaData {
-            try Task.checkCancellation()
-            if writer.status == .failed || writer.status == .cancelled {
-                throw ExportError.writerFailed(writer.error?.localizedDescription ?? "AVAssetWriter aborted.")
-            }
-            try await Task.sleep(nanoseconds: 4_000_000)
         }
     }
 

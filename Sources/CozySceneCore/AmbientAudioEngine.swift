@@ -5,7 +5,7 @@ import Foundation
 /// Locked 1:1 to `currentTime` (play/pause, seek/scrub, loop, and timeline track mute/trim envelopes),
 /// with sample-rate-independent linear interpolation for VoiceAudioTrack and automatic ambience ducking.
 public final class AmbientAudioEngine: @unchecked Sendable {
-    private let engine = AVAudioEngine()
+    private lazy var engine = AVAudioEngine()
     private var sourceNode: AVAudioSourceNode?
     private var isEngineRunning = false
     private let lock = NSLock()

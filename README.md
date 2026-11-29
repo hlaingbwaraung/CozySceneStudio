@@ -12,8 +12,9 @@ A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically c
 - **Floating Dust Motes & Bokeh** — Warm illuminated dust particles drifting in the desk lamp light.
 - **Camera Motion & Color Grade** — Breathing zoom, seamless looping Ken Burns drift, 5 mood presets, soft bloom, vignette, film grain, and lo-fi scanlines.
 - **Study Video Overlay** — Optional Lo-Fi title & live Pomodoro countdown timer badge.
-- **Procedural Audio Ambience** — Built-in `AVAudioEngine` rain on glass, distant thunder, vinyl crackle, and warm lo-fi pad—muxed directly into exported videos.
-- **Native Video Export** — Export 720p / 1080p / 4K at 24/30/60 fps to `.mp4` (H.264) or `.mov` (HEVC) via `AVAssetWriter`.
+- **Synced Voice Narration & Timed Subtitles** — Edit timed subtitle cues, import/export `.srt` files, auto-generate macOS spoken voice narration aligned to exact spoken durations (with automatic silence trimming & ambience auto-ducking), or import your own MP3/M4A/WAV voiceover locked to the master timeline with live waveform preview.
+- **Procedural Audio Ambience** — Built-in `AVAudioEngine` stereo rain on glass, lightning-synced rolling thunder, vinyl crackle, and warm lo-fi pad—locked 1:1 to play/pause, scrubbing, and timeline track mute/trim, and muxed directly into exported videos.
+- **Native Video Export** — Export 720p / 1080p / 4K at 24/30/60 fps to `.mp4` (H.264) or `.mov` (HEVC) with interleaved AAC stereo audio, burned-in synced subtitles, and optional matching `.srt` file via `AVAssetWriter`.
 
 ## Build & Install on macOS (macOS 14+ Sonoma / Sequoia)
 
