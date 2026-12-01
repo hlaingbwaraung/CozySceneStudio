@@ -67,14 +67,16 @@ public enum MagicSelectionEngine {
         let seedB = sbSum / sCount
 
         let clampedTol = max(0.04, min(0.65, tolerance))
-        // Perceptual RGB distance thresholds (against seed AND against immediate neighbor to stop across crisp edges)
-        let maxSeedDistSq = pow(clampedTol * 255.0 * 1.65, 2.0)
-        let maxStepDistSq = pow(max(18.0, clampedTol * 255.0 * 0.92), 2.0)
+        // Perceptual RGB distance + smooth spatial locality falloff (like Quick Selection)
+        // so clicked objects stay razor-sharp and NEVER bleed across warm lighting into background walls!
+        let baseSeedDist = clampedTol * 255.0 * 1.10
+        let maxStepDistSq = pow(max(20.0, clampedTol * 255.0 * 0.72), 2.0)
+        let maxRadiusNorm = 0.065 + clampedTol * 0.45
 
         var mask = [UInt8](repeating: 0, count: w * h)
         var visited = [UInt8](repeating: 0, count: w * h)
         var queue = [Int]()
-        queue.reserveCapacity(w * h / 4)
+        queue.reserveCapacity(w * h / 6)
 
         let startIdx = sy * w + sx
         visited[startIdx] = 1
@@ -86,6 +88,8 @@ public enum MagicSelectionEngine {
         var sumY = 0.0
         var selectedCount = 0
 
+        let invW = 1.0 / Double(w)
+        let invH = 1.0 / Double(h)
         let dirs = [(-1, 0), (1, 0), (0, -1), (0, 1)]
         while head < queue.count {
             let cur = queue[head]
@@ -107,22 +111,28 @@ public enum MagicSelectionEngine {
                 guard nx >= 0, nx < w, ny >= 0, ny < h else { continue }
                 let nIdx = ny * w + nx
                 guard visited[nIdx] == 0 else { continue }
-                visited[nIdx] = 1
+
+                let dSpatial = hypot(Double(nx - sx) * invW, Double(ny - sy) * invH)
+                guard dSpatial <= maxRadiusNorm else { continue }
 
                 let nOff = nIdx * 4
                 let nr = Double(rgba[nOff])
                 let ng = Double(rgba[nOff + 1])
                 let nb = Double(rgba[nOff + 2])
 
-                // Weighted perceptual RGB distance
+                let falloff = max(0.0, 1.0 - pow(dSpatial / maxRadiusNorm, 1.6))
+                let localSeedDist = baseSeedDist * (0.25 + 0.75 * falloff)
+
+                // Weighted perceptual RGB distance against seed & immediate neighbor
                 let drS = nr - seedR, dgS = ng - seedG, dbS = nb - seedB
                 let seedDistSq = 0.30 * drS * drS + 0.59 * dgS * dgS + 0.11 * dbS * dbS
-                guard seedDistSq <= maxSeedDistSq else { continue }
+                guard seedDistSq <= localSeedDist * localSeedDist else { continue }
 
                 let drN = nr - cr, dgN = ng - cg, dbN = nb - cb
                 let stepDistSq = 0.30 * drN * drN + 0.59 * dgN * dgN + 0.11 * dbN * dbN
                 guard stepDistSq <= maxStepDistSq else { continue }
 
+                visited[nIdx] = 1
                 mask[nIdx] = 255
                 queue.append(nIdx)
             }

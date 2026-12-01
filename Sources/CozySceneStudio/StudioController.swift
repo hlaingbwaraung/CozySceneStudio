@@ -48,7 +48,7 @@ final class StudioController: ObservableObject {
     @Published var canvasTool: CanvasEditTool = .select {
         didSet { scheduleRender() }
     }
-    @Published var magicTolerance: Double = 0.22
+    @Published var magicTolerance: Double = 0.18
     @Published var brushRadiusNorm: Double = 0.030
     @Published var showMaskOverlay: Bool = false {
         didSet { scheduleRender() }

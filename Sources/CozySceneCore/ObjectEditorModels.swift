@@ -130,8 +130,8 @@ public struct CustomObjectLayer: Identifiable, Codable, Equatable, Sendable {
             return CGPoint(x: x, y: y)
         }
         set {
-            seedX = newValue?.x
-            seedY = newValue?.y
+            seedX = newValue.map { Double($0.x) }
+            seedY = newValue.map { Double($0.y) }
         }
     }
 
@@ -141,17 +141,17 @@ public struct CustomObjectLayer: Identifiable, Codable, Equatable, Sendable {
         hotspot: CGPoint,
         maskPNGData: Data? = nil,
         seedPoint: CGPoint? = nil,
-        magicTolerance: Double = 0.22,
+        magicTolerance: Double = 0.18,
         isSaturated: Bool = false,
         edit: ObjectEditSettings = ObjectEditSettings()
     ) {
         self.id = id
         self.name = name
-        self.hotspotX = hotspot.x
-        self.hotspotY = hotspot.y
+        self.hotspotX = Double(hotspot.x)
+        self.hotspotY = Double(hotspot.y)
         self.maskPNGData = maskPNGData
-        self.seedX = seedPoint?.x
-        self.seedY = seedPoint?.y
+        self.seedX = seedPoint.map { Double($0.x) }
+        self.seedY = seedPoint.map { Double($0.y) }
         self.magicTolerance = magicTolerance
         self.isSaturated = isSaturated
         self.edit = edit
