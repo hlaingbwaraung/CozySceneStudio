@@ -9,7 +9,7 @@ import SwiftUI
 public enum CozySceneResources {
     public static var appVersion: String {
         let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        return "v\(short ?? "1.3.2")"
+        return "v\(short ?? "1.4.0")"
     }
 
     public static var defaultSceneImageURL: URL? {
@@ -122,28 +122,87 @@ public struct ItemColorEdit: Codable, Equatable, Sendable {
     }
 }
 
-/// Identifies each clickable/recolorable physical room object.
+/// Identifies each built-in pixel-masked room object (all 14 visible items in the study room).
 public enum RoomItemKind: String, CaseIterable, Identifiable, Sendable {
     case bedding = "Bed & Pillow"
     case teddy = "Teddy Bear"
     case sweater = "Girl's Sweater"
+    case hair = "Girl's Hair"
     case chair = "Study Chair"
     case curtains = "Curtains"
     case wall = "Wall Paint"
+    case bookshelf = "Bookshelf"
     case desk = "Desk Wood"
+    case notebook = "Notebook"
+    case laptopBody = "Laptop Shell"
+    case plant = "Potted Plant"
+    case pencils = "Pencil Cup"
     case mug = "Pink Mug"
 
     public var id: String { rawValue }
+
+    public var maskFileName: String {
+        switch self {
+        case .bedding: return "mask_bedding"
+        case .teddy: return "mask_teddy"
+        case .sweater: return "mask_sweater"
+        case .hair: return "mask_hair"
+        case .chair: return "mask_chair"
+        case .curtains: return "mask_curtains"
+        case .wall: return "mask_wall"
+        case .bookshelf: return "mask_bookshelf"
+        case .desk: return "mask_desk"
+        case .notebook: return "mask_notebook"
+        case .laptopBody: return "mask_laptop_body"
+        case .plant: return "mask_plant"
+        case .pencils: return "mask_pencils"
+        case .mug: return "mask_mug"
+        }
+    }
+
+    public var defaultTintColor: SceneColor {
+        switch self {
+        case .bedding: return SceneColor(hex: 0xF472B6)
+        case .teddy: return SceneColor(hex: 0xFDE68A)
+        case .sweater: return SceneColor(hex: 0x86EFAC)
+        case .hair: return SceneColor(hex: 0xF472B6)
+        case .chair: return SceneColor(hex: 0x93C5FD)
+        case .curtains: return SceneColor(hex: 0xC4B5FD)
+        case .wall: return SceneColor(hex: 0xFED7AA)
+        case .bookshelf: return SceneColor(hex: 0xFBBF24)
+        case .desk: return SceneColor(hex: 0xB45309)
+        case .notebook: return SceneColor(hex: 0xBAE6FD)
+        case .laptopBody: return SceneColor(hex: 0xA78BFA)
+        case .plant: return SceneColor(hex: 0x34D399)
+        case .pencils: return SceneColor(hex: 0xFB7185)
+        case .mug: return SceneColor(hex: 0x38BDF8)
+        }
+    }
+
+    public var isSaturated: Bool {
+        switch self {
+        case .bedding, .teddy, .mug, .plant, .hair, .pencils:
+            return true
+        case .sweater, .chair, .curtains, .wall, .bookshelf, .desk, .notebook, .laptopBody:
+            return false
+        }
+    }
 
     public var icon: String {
         switch self {
         case .bedding: return "bed.double.fill"
         case .teddy: return "teddybear.fill"
         case .sweater: return "tshirt.fill"
+        case .hair: return "sparkles.rectangle.stack.fill"
         case .chair: return "chair.lounge.fill"
         case .curtains: return "curtains.open"
         case .wall: return "paintbrush.fill"
+        case .bookshelf: return "books.vertical.fill"
         case .desk: return "table.furniture.fill"
+        case .notebook: return "book.pages.fill"
+        case .laptopBody: return "laptopcomputer"
+        case .plant: return "leaf.fill"
+        case .pencils: return "pencil.and.outline"
         case .mug: return "cup.and.saucer.fill"
         }
     }
@@ -153,12 +212,27 @@ public enum RoomItemKind: String, CaseIterable, Identifiable, Sendable {
         case .bedding: return CGPoint(x: 0.11, y: 0.70)
         case .teddy: return CGPoint(x: 0.165, y: 0.53)
         case .sweater: return CGPoint(x: 0.42, y: 0.65)
+        case .hair: return CGPoint(x: 0.43, y: 0.31)
         case .chair: return CGPoint(x: 0.30, y: 0.72)
         case .curtains: return CGPoint(x: 0.96, y: 0.24)
         case .wall: return CGPoint(x: 0.09, y: 0.26)
+        case .bookshelf: return CGPoint(x: 0.35, y: 0.19)
         case .desk: return CGPoint(x: 0.86, y: 0.80)
+        case .notebook: return CGPoint(x: 0.63, y: 0.74)
+        case .laptopBody: return CGPoint(x: 0.67, y: 0.68)
+        case .plant: return CGPoint(x: 0.675, y: 0.44)
+        case .pencils: return CGPoint(x: 0.622, y: 0.57)
         case .mug: return CGPoint(x: 0.78, y: 0.69)
         }
+    }
+
+    /// Back-to-front draw order so foreground objects always layer naturally over background items.
+    public static var renderOrder: [RoomItemKind] {
+        [
+            .wall, .bookshelf, .curtains, .bedding, .teddy,
+            .plant, .pencils, .desk, .notebook, .laptopBody,
+            .chair, .sweater, .hair, .mug
+        ]
     }
 }
 
@@ -214,7 +288,7 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var height: Int = 1080
     public var loopSeamless: Bool = true
 
-    // MARK: - Per-Item Room Color Editors
+    // MARK: - Per-Item Room Color Editors (Legacy shortcuts kept 100% synced with full ObjectEditSettings)
     public var beddingEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xF472B6), strength: 0.80)
     public var teddyEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xFDE68A), strength: 0.72)
     public var sweaterEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0x86EFAC), strength: 0.76)
@@ -223,6 +297,11 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public var wallEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xFED7AA), strength: 0.68)
     public var deskEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0xB45309), strength: 0.65)
     public var mugEdit: ItemColorEdit = ItemColorEdit(enabled: false, color: SceneColor(hex: 0x38BDF8), strength: 0.85)
+
+    // MARK: - Universal "Edit Everything on Any Object" Engine (All 14 Room Objects + Unlimited Custom Picked/Brushed Objects)
+    public var roomObjectEdits: [String: ObjectEditSettings] = [:]
+    public var roomObjectCustomMasks: [String: Data] = [:]
+    public var customObjects: [CustomObjectLayer] = []
 
     // MARK: - Window Rain & Storm (Masked Strictly Outside Window Glass!)
     public var rainEnabled: Bool = true
@@ -352,6 +431,9 @@ public struct SceneProject: Codable, Equatable, Sendable {
     public init() {}
 
     public func itemEdit(for kind: RoomItemKind) -> ItemColorEdit {
+        if let full = roomObjectEdits[kind.rawValue] {
+            return ItemColorEdit(enabled: full.colorEnabled, color: full.color, strength: full.colorStrength)
+        }
         switch kind {
         case .bedding: return beddingEdit
         case .teddy: return teddyEdit
@@ -361,6 +443,8 @@ public struct SceneProject: Codable, Equatable, Sendable {
         case .wall: return wallEdit
         case .desk: return deskEdit
         case .mug: return mugEdit
+        default:
+            return ItemColorEdit(enabled: false, color: kind.defaultTintColor, strength: 0.78)
         }
     }
 
@@ -374,6 +458,54 @@ public struct SceneProject: Codable, Equatable, Sendable {
         case .wall: wallEdit = edit
         case .desk: deskEdit = edit
         case .mug: mugEdit = edit
+        default: break
+        }
+        var full = objectEdit(for: kind)
+        full.colorEnabled = edit.enabled
+        full.color = edit.color
+        full.colorStrength = edit.strength
+        roomObjectEdits[kind.rawValue] = full
+    }
+
+    /// Returns the complete edit settings (Color, Hue/Sat/Bright/Contrast, Glow, Blur, Opacity,
+    /// Move/Scale/Rotate, Live Animation, Custom Text & Sticker) for any of the 14 room objects.
+    public func objectEdit(for kind: RoomItemKind) -> ObjectEditSettings {
+        if let stored = roomObjectEdits[kind.rawValue] {
+            return stored
+        }
+        let legacy: ItemColorEdit
+        switch kind {
+        case .bedding: legacy = beddingEdit
+        case .teddy: legacy = teddyEdit
+        case .sweater: legacy = sweaterEdit
+        case .chair: legacy = chairEdit
+        case .curtains: legacy = curtainsEdit
+        case .wall: legacy = wallEdit
+        case .desk: legacy = deskEdit
+        case .mug: legacy = mugEdit
+        default:
+            legacy = ItemColorEdit(enabled: false, color: kind.defaultTintColor, strength: 0.78)
+        }
+        return ObjectEditSettings(
+            colorEnabled: legacy.enabled,
+            color: legacy.color,
+            colorStrength: legacy.strength
+        )
+    }
+
+    public mutating func setObjectEdit(_ edit: ObjectEditSettings, for kind: RoomItemKind) {
+        roomObjectEdits[kind.rawValue] = edit
+        let legacy = ItemColorEdit(enabled: edit.colorEnabled, color: edit.color, strength: edit.colorStrength)
+        switch kind {
+        case .bedding: beddingEdit = legacy
+        case .teddy: teddyEdit = legacy
+        case .sweater: sweaterEdit = legacy
+        case .chair: chairEdit = legacy
+        case .curtains: curtainsEdit = legacy
+        case .wall: wallEdit = legacy
+        case .desk: deskEdit = legacy
+        case .mug: mugEdit = legacy
+        default: break
         }
     }
 
@@ -412,6 +544,9 @@ public struct SceneProject: Codable, Equatable, Sendable {
             wallEdit = def.wallEdit
             deskEdit = def.deskEdit
             mugEdit = def.mugEdit
+            roomObjectEdits = [:]
+            roomObjectCustomMasks = [:]
+            customObjects = []
         case .subtitles:
             subtitlesEnabled = def.subtitlesEnabled
             subtitleFontSize = def.subtitleFontSize
@@ -531,7 +666,7 @@ public struct TrackRange: Codable, Equatable, Sendable {
 }
 
 public enum DetailSection: String, CaseIterable, Identifiable, Sendable {
-    case roomItems = "Room Items"
+    case roomItems = "Any Object"
     case subtitles = "Voice & Subs"
     case rain = "Window Rain"
     case lighting = "Lamps & Glow"

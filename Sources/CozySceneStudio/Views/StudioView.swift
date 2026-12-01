@@ -4,6 +4,7 @@ import SwiftUI
 
 struct StudioView: View {
     @ObservedObject var controller: StudioController
+    @State private var lastPaintPoint: CGPoint?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -154,7 +155,7 @@ struct StudioView: View {
         let p = controller.project
         switch section {
         case .roomItems:
-            return RoomItemKind.allCases.contains { p.itemEdit(for: $0).enabled }
+            return RoomItemKind.allCases.contains { p.objectEdit(for: $0).hasVisualChanges } || !p.customObjects.isEmpty
         case .subtitles: return p.subtitlesEnabled || p.voiceEnabled
         case .rain: return p.rainEnabled
         case .lighting: return p.deskLampEnabled || p.bunnyLampEnabled
@@ -170,88 +171,235 @@ struct StudioView: View {
         }
     }
 
+    private var canvasToolBar: some View {
+        HStack(spacing: 8) {
+            ForEach(CanvasEditTool.allCases) { tool in
+                let active = controller.canvasTool == tool
+                Button {
+                    controller.canvasTool = tool
+                    if tool != .select {
+                        controller.selectedSection = .roomItems
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: tool.icon)
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(tool.rawValue)
+                            .font(.system(size: 11, weight: active ? .semibold : .medium))
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .foregroundStyle(active ? Color.black : Color.primary)
+                    .background(
+                        active ? Color.cyan : Color(nsColor: .controlBackgroundColor),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+
+            Divider().frame(height: 16)
+
+            if controller.canvasTool == .magicPick {
+                HStack(spacing: 6) {
+                    Text("Tolerance \(Int((controller.magicTolerance * 100).rounded()))%")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $controller.magicTolerance, in: 0.05...0.55)
+                        .frame(width: 90)
+                        .controlSize(.small)
+                    Text("Click ANY object on canvas")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.cyan)
+                }
+            } else if controller.canvasTool == .paintMask || controller.canvasTool == .eraseMask {
+                HStack(spacing: 6) {
+                    Text("Brush \(Int((controller.brushRadiusNorm * 1000).rounded()))px")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    Slider(value: $controller.brushRadiusNorm, in: 0.008...0.085)
+                        .frame(width: 90)
+                        .controlSize(.small)
+                    Text("Drag on canvas to \(controller.canvasTool == .eraseMask ? "erase" : "paint") \(controller.selectedObjectName())")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.cyan)
+                        .lineLimit(1)
+                }
+            } else {
+                Text("Click any pin or use Magic Pick / Paint Mask to edit ANY object")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Toggle(isOn: $controller.showMaskOverlay) {
+                Text("Show Mask")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .toggleStyle(.checkbox)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private func inverseCameraNormalizedPoint(_ viewPoint: CGPoint, fitted: CGRect) -> CGPoint? {
+        guard fitted.width > 1, fitted.height > 1 else { return nil }
+        let vx = (viewPoint.x - fitted.minX) / fitted.width
+        let vy = (viewPoint.y - fitted.minY) / fitted.height
+        guard vx >= 0, vx <= 1, vy >= 0, vy <= 1 else { return nil }
+        let cam = SceneRenderer.cameraParameters(project: controller.project, time: controller.currentTime)
+        let nx = 0.5 + (vx - 0.5 - cam.panNormX) / max(0.01, cam.scale)
+        let ny = 0.5 + (vy - 0.5 - cam.panNormY) / max(0.01, cam.scale)
+        return CGPoint(x: max(0, min(1, nx)), y: max(0, min(1, ny)))
+    }
+
     private var viewportView: some View {
-        ZStack {
-            Color.black.opacity(0.92)
+        VStack(spacing: 0) {
+            canvasToolBar
+            Divider()
 
-            if controller.baseImage != nil {
-                GeometryReader { geo in
-                    let fitted = aspectFitRect(in: geo.size, aspect: controller.imageAspectRatio)
-                    ZStack(alignment: .topLeading) {
-                        if let frameImage = controller.previewFrame {
-                            Image(decorative: frameImage, scale: 1.0)
-                                .resizable()
-                                .frame(width: fitted.width, height: fitted.height)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
-                                .shadow(color: .black.opacity(0.55), radius: 18)
-                                .position(x: fitted.midX, y: fitted.midY)
-                        }
+            ZStack {
+                Color.black.opacity(0.92)
 
-                        if controller.showHotspots {
-                            ForEach(DetailSection.allCases) { section in
-                                if let norm = section.hotspot {
+                if controller.baseImage != nil {
+                    GeometryReader { geo in
+                        let fitted = aspectFitRect(in: geo.size, aspect: controller.imageAspectRatio)
+                        ZStack(alignment: .topLeading) {
+                            if let frameImage = controller.previewFrame {
+                                Image(decorative: frameImage, scale: 1.0)
+                                    .resizable()
+                                    .frame(width: fitted.width, height: fitted.height)
+                                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                                    .shadow(color: .black.opacity(0.55), radius: 18)
+                                    .position(x: fitted.midX, y: fitted.midY)
+                            }
+
+                            // Interactive Magic Pick / Brush Paint / Erase gesture surface
+                            if controller.canvasTool != .select {
+                                Color.clear
+                                    .contentShape(Rectangle())
+                                    .frame(width: fitted.width, height: fitted.height)
+                                    .position(x: fitted.midX, y: fitted.midY)
+                                    .gesture(
+                                        DragGesture(minimumDistance: 0)
+                                            .onChanged { value in
+                                                // Convert local point inside fitted frame into container coordinates
+                                                let absPt = CGPoint(
+                                                    x: fitted.minX + value.location.x,
+                                                    y: fitted.minY + value.location.y
+                                                )
+                                                guard let norm = inverseCameraNormalizedPoint(absPt, fitted: fitted) else { return }
+                                                switch controller.canvasTool {
+                                                case .select:
+                                                    break
+                                                case .magicPick:
+                                                    if lastPaintPoint == nil {
+                                                        lastPaintPoint = norm
+                                                        controller.magicPickObject(at: norm)
+                                                    }
+                                                case .paintMask:
+                                                    let prev = lastPaintPoint ?? norm
+                                                    controller.paintMaskStroke(from: prev, to: norm, erase: false)
+                                                    lastPaintPoint = norm
+                                                case .eraseMask:
+                                                    let prev = lastPaintPoint ?? norm
+                                                    controller.paintMaskStroke(from: prev, to: norm, erase: true)
+                                                    lastPaintPoint = norm
+                                                }
+                                            }
+                                            .onEnded { _ in
+                                                lastPaintPoint = nil
+                                            }
+                                    )
+                            }
+
+                            if controller.showHotspots && controller.canvasTool == .select {
+                                ForEach(DetailSection.allCases) { section in
+                                    if let norm = section.hotspot {
+                                        let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
+                                            norm,
+                                            project: controller.project,
+                                            time: controller.currentTime
+                                        )
+                                        hotspotPin(for: section)
+                                            .position(
+                                                x: fitted.minX + mapped.x * fitted.width,
+                                                y: fitted.minY + mapped.y * fitted.height
+                                            )
+                                    }
+                                }
+
+                                // Clickable Pins for ALL Built-In Room Objects
+                                ForEach(RoomItemKind.allCases.filter { $0 != .mug }) { item in
                                     let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
-                                        norm,
+                                        item.hotspot,
                                         project: controller.project,
                                         time: controller.currentTime
                                     )
-                                    hotspotPin(for: section)
+                                    roomItemPin(for: item)
+                                        .position(
+                                            x: fitted.minX + mapped.x * fitted.width,
+                                            y: fitted.minY + mapped.y * fitted.height
+                                        )
+                                }
+
+                                // Clickable Pins for ALL Custom Magic-Picked / Brushed / Floating Objects
+                                ForEach(controller.project.customObjects) { layer in
+                                    let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
+                                        CGPoint(
+                                            x: layer.hotspot.x + layer.edit.offsetX,
+                                            y: layer.hotspot.y + layer.edit.offsetY
+                                        ),
+                                        project: controller.project,
+                                        time: controller.currentTime
+                                    )
+                                    customObjectPin(for: layer)
                                         .position(
                                             x: fitted.minX + mapped.x * fitted.width,
                                             y: fitted.minY + mapped.y * fitted.height
                                         )
                                 }
                             }
-
-                            // Clickable Room Item Color Pins (Bed, Teddy, Sweater, Chair, Curtains, Wall, Desk)
-                            ForEach(RoomItemKind.allCases.filter { $0 != .mug }) { item in
-                                let mapped = SceneRenderer.cameraTransformedNormalizedPoint(
-                                    item.hotspot,
-                                    project: controller.project,
-                                    time: controller.currentTime
-                                )
-                                roomItemPin(for: item)
-                                    .position(
-                                        x: fitted.minX + mapped.x * fitted.width,
-                                        y: fitted.minY + mapped.y * fitted.height
-                                    )
-                            }
                         }
                     }
+                    .padding(14)
+                } else {
+                    ContentUnavailableView(
+                        "No Scene Image Loaded",
+                        systemImage: "photo",
+                        description: Text("Click Open Image to load Cozy_Rainy_Night_Study_Room.png or any image to edit any object.")
+                    )
                 }
-                .padding(16)
-            } else {
-                ContentUnavailableView(
-                    "No Scene Image Loaded",
-                    systemImage: "photo",
-                    description: Text("Click Open Image to load Cozy_Rainy_Night_Study_Room.png or any room artwork.")
-                )
-            }
 
-            if let toast = controller.statusToast {
-                VStack {
-                    Spacer()
-                    Text(toast)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
-                        .padding(.bottom, 16)
+                if let toast = controller.statusToast {
+                    VStack {
+                        Spacer()
+                        Text(toast)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.ultraThinMaterial, in: Capsule())
+                            .overlay(Capsule().strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                            .padding(.bottom, 16)
+                    }
+                    .transition(.opacity)
                 }
-                .transition(.opacity)
             }
         }
     }
 
     private func roomItemPin(for item: RoomItemKind) -> some View {
-        let isSelected = controller.selectedSection == .roomItems && controller.selectedRoomItem == item
-        let edit = controller.project.itemEdit(for: item)
-        let fillCol: Color = isSelected ? .pink : (edit.enabled ? edit.color.swiftUIColor.opacity(0.85) : Color.black.opacity(0.62))
+        let isSelected = controller.selectedSection == .roomItems && controller.selectedObjectTarget == .roomItem(item)
+        let edit = controller.project.objectEdit(for: item)
+        let fillCol: Color = isSelected ? .pink : (edit.hasVisualChanges ? edit.color.swiftUIColor.opacity(0.88) : Color.black.opacity(0.62))
         return Button {
             controller.selectedSection = .roomItems
-            controller.selectedRoomItem = item
+            controller.selectedObjectTarget = .roomItem(item)
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: item.icon)
@@ -272,7 +420,34 @@ struct StudioView: View {
             .shadow(radius: 4)
         }
         .buttonStyle(.plain)
-        .help("Edit \(item.rawValue) Color")
+        .help("Edit everything on \(item.rawValue)")
+    }
+
+    private func customObjectPin(for layer: CustomObjectLayer) -> some View {
+        let isSelected = controller.selectedSection == .roomItems && controller.selectedObjectTarget == .custom(layer.id)
+        let fillCol: Color = isSelected ? .cyan : Color.indigo.opacity(0.88)
+        return Button {
+            controller.selectedSection = .roomItems
+            controller.selectedObjectTarget = .custom(layer.id)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: layer.maskPNGData == nil ? "textformat" : "wand.and.stars")
+                    .font(.system(size: 10, weight: .bold))
+                Text(layer.name)
+                    .font(.system(size: 10, weight: .semibold))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .foregroundStyle(isSelected ? Color.black : Color.white)
+            .background(
+                Capsule()
+                    .fill(fillCol)
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.85), lineWidth: 1))
+            )
+            .shadow(radius: 4)
+        }
+        .buttonStyle(.plain)
+        .help("Edit custom object \(layer.name)")
     }
 
     private func hotspotPin(for section: DetailSection) -> some View {

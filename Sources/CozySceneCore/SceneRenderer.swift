@@ -11,9 +11,12 @@ public final class SceneRenderer: @unchecked Sendable {
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
     private let grainTile: CGImage?
 
-    // Pixel-exact A8 alpha masks calibrated to Cozy_Rainy_Night_Study_Room.png
+    // Pixel-exact DeviceGray masks calibrated to Cozy_Rainy_Night_Study_Room.png
     private let windowGlassMask: CGImage?
     private let itemMasks: [RoomItemKind: CGImage]
+    private let cacheLock = NSLock()
+    private var decodedMaskCache: [Int: CGImage] = [:]
+    private var decodedStickerCache: [Int: CGImage] = [:]
 
     // Fallback window polygons (used only if a mask resource is unavailable)
     private let leftPaneNorm: [CGPoint] = [
@@ -64,23 +67,59 @@ public final class SceneRenderer: @unchecked Sendable {
         self.grainTile = Self.makeGrainTile(size: 128)
         self.windowGlassMask = CozySceneResources.loadAlphaMask(named: "mask_window_glass")
 
-        let maskFileMap: [(RoomItemKind, String)] = [
-            (.bedding, "mask_bedding"),
-            (.teddy, "mask_teddy"),
-            (.sweater, "mask_sweater"),
-            (.chair, "mask_chair"),
-            (.curtains, "mask_curtains"),
-            (.wall, "mask_wall"),
-            (.desk, "mask_desk"),
-            (.mug, "mask_mug")
-        ]
         var loaded: [RoomItemKind: CGImage] = [:]
-        for (kind, file) in maskFileMap {
-            if let mask = CozySceneResources.loadAlphaMask(named: file) {
+        for kind in RoomItemKind.allCases {
+            if let mask = CozySceneResources.loadAlphaMask(named: kind.maskFileName) {
                 loaded[kind] = mask
             }
         }
         self.itemMasks = loaded
+    }
+
+    public func resolveMask(for target: EditableObjectTarget, project: SceneProject) -> CGImage? {
+        switch target {
+        case .roomItem(let kind):
+            if let customData = project.roomObjectCustomMasks[kind.rawValue] {
+                return cachedMask(for: customData)
+            }
+            return itemMasks[kind]
+        case .custom(let id):
+            guard let layer = project.customObjects.first(where: { $0.id == id }),
+                  let data = layer.maskPNGData else { return nil }
+            return cachedMask(for: data)
+        }
+    }
+
+    private func cachedMask(for data: Data) -> CGImage? {
+        let key = data.hashValue ^ (data.count &* 31)
+        cacheLock.lock()
+        if let hit = decodedMaskCache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        guard let decoded = MagicSelectionEngine.decodeMaskImage(from: data) else { return nil }
+        cacheLock.lock()
+        if decodedMaskCache.count > 48 { decodedMaskCache.removeAll() }
+        decodedMaskCache[key] = decoded
+        cacheLock.unlock()
+        return decoded
+    }
+
+    private func cachedSticker(for data: Data) -> CGImage? {
+        let key = data.hashValue ^ (data.count &* 17)
+        cacheLock.lock()
+        if let hit = decodedStickerCache[key] {
+            cacheLock.unlock()
+            return hit
+        }
+        cacheLock.unlock()
+        guard let decoded = MagicSelectionEngine.decodeStickerImage(from: data) else { return nil }
+        cacheLock.lock()
+        if decodedStickerCache.count > 32 { decodedStickerCache.removeAll() }
+        decodedStickerCache[key] = decoded
+        cacheLock.unlock()
+        return decoded
     }
 
     private static func makeGrainTile(size: Int) -> CGImage? {
@@ -204,7 +243,8 @@ public final class SceneRenderer: @unchecked Sendable {
         project: SceneProject,
         time: Double,
         size: CGSize,
-        voiceLevel: Float = 0.0
+        voiceLevel: Float = 0.0,
+        highlightedObjectMask: CGImage? = nil
     ) -> CGImage? {
         let width = Int(size.width.rounded())
         let height = Int(size.height.rounded())
@@ -249,8 +289,14 @@ public final class SceneRenderer: @unchecked Sendable {
         ctx.draw(baseImage, in: CGRect(origin: .zero, size: renderSize))
         ctx.restoreGState()
 
-        // 2. Per-Item Pixel-Exact Room Color Edits (Wall, Curtains, Bed, Teddy, Desk, Chair, Sweater, Mug)
-        drawRoomItemColorEdits(in: ctx, size: renderSize, project: project)
+        // 2. Universal "Edit Everything on Any Object" Pipeline (All 14 Room Objects + Custom Magic/Brushed Objects)
+        drawAllEditableObjects(
+            in: ctx,
+            baseImage: baseImage,
+            size: renderSize,
+            project: project,
+            time: clampedTime
+        )
 
         // 3. Wall Poster Custom Text & Colors
         if project.customPosterEnabled {
@@ -313,6 +359,15 @@ public final class SceneRenderer: @unchecked Sendable {
             drawDustMotes(in: ctx, size: renderSize, project: project, time: clampedTime, envelope: dustEnv)
         }
 
+        // Optional live selection highlight overlay (ONLY used in editor preview when Magic Pick / Brush / Show Mask is active)
+        if let hiMask = highlightedObjectMask {
+            ctx.saveGState()
+            clipWithTopDownMask(hiMask, in: ctx, size: renderSize)
+            ctx.setFillColor(CGColor(red: 0.22, green: 0.78, blue: 1.0, alpha: 0.30))
+            ctx.fill(CGRect(origin: .zero, size: renderSize))
+            ctx.restoreGState()
+        }
+
         ctx.restoreGState() // End camera transform
 
         // 11. Post-Processing: Vignette, Scanlines & Film Grain
@@ -341,56 +396,434 @@ public final class SceneRenderer: @unchecked Sendable {
         return applyColorGrading(to: rawImage, project: project) ?? rawImage
     }
 
-    // MARK: - Per-Item Pixel-Exact Room Recoloring
+    // MARK: - Universal "Edit Everything on Any Object" Pipeline
 
-    private func drawRoomItemColorEdits(
+    private func drawAllEditableObjects(
         in ctx: CGContext,
+        baseImage: CGImage,
         size: CGSize,
-        project: SceneProject
+        project: SceneProject,
+        time: Double
+    ) {
+        // 1. All 14 built-in pixel-exact room objects in natural back-to-front depth order
+        for kind in RoomItemKind.renderOrder {
+            let edit = project.objectEdit(for: kind)
+            guard edit.hasVisualChanges else { continue }
+            let mask: CGImage?
+            if let customMaskData = project.roomObjectCustomMasks[kind.rawValue] {
+                mask = cachedMask(for: customMaskData)
+            } else {
+                mask = itemMasks[kind]
+            }
+            applyObjectEdit(
+                edit,
+                mask: mask,
+                anchorNorm: kind.hotspot,
+                isSaturated: kind.isSaturated,
+                in: ctx,
+                baseImage: baseImage,
+                size: size,
+                time: time
+            )
+        }
+
+        // 2. All user-created custom objects (Magic Pick, Brushed, Shape, or Free Text/Sticker on ANY image!)
+        for layer in project.customObjects {
+            guard layer.edit.hasVisualChanges else { continue }
+            let mask = layer.maskPNGData.flatMap { cachedMask(for: $0) }
+            applyObjectEdit(
+                layer.edit,
+                mask: mask,
+                anchorNorm: layer.hotspot,
+                isSaturated: layer.isSaturated,
+                in: ctx,
+                baseImage: baseImage,
+                size: size,
+                time: time
+            )
+        }
+    }
+
+    private func applyObjectEdit(
+        _ edit: ObjectEditSettings,
+        mask: CGImage?,
+        anchorNorm: CGPoint,
+        isSaturated: Bool,
+        in ctx: CGContext,
+        baseImage: CGImage,
+        size: CGSize,
+        time: Double
     ) {
         let fullRect = CGRect(origin: .zero, size: size)
-        // Render order: back-to-front (wall -> curtains -> bedding -> teddy -> desk -> chair -> sweater -> mug)
-        let orderedItems: [(kind: RoomItemKind, isSaturated: Bool)] = [
-            (.wall, false),
-            (.curtains, false),
-            (.bedding, true),
-            (.teddy, true),
-            (.desk, false),
-            (.chair, false),
-            (.sweater, false),
-            (.mug, true)
-        ]
+        let scaleFactor = size.width / 1024.0
 
-        for entry in orderedItems {
-            let edit = project.itemEdit(for: entry.kind)
-            guard edit.enabled, edit.strength > 0.01, let mask = itemMasks[entry.kind] else { continue }
+        // Compute live animation offsets & pulses
+        let phase = time * edit.animationSpeed * 2.0 * .pi * 0.45
+        var animDX = 0.0
+        var animDY = 0.0
+        var animScale = 1.0
+        var animRotDeg = 0.0
+        var animHueDeg = 0.0
+        var glowPulseMul = 1.0
+
+        switch edit.animationStyle {
+        case .none:
+            break
+        case .float:
+            animDY = sin(phase) * 0.022 * edit.animationAmount
+            animDX = cos(phase * 0.5) * 0.006 * edit.animationAmount
+        case .sway:
+            animRotDeg = sin(phase) * 7.5 * edit.animationAmount
+        case .bounce:
+            let b = abs(sin(phase * 1.35))
+            animScale = 1.0 + b * 0.085 * edit.animationAmount
+            animDY = -b * 0.012 * edit.animationAmount
+        case .pulseGlow:
+            glowPulseMul = 0.55 + 0.75 * (0.5 + 0.5 * sin(phase * 1.25))
+        case .rainbow:
+            animHueDeg = Self.positiveMod(time * 55.0 * edit.animationSpeed, 360.0) - 180.0
+        }
+
+        let totalDX = (edit.offsetX + animDX) * size.width
+        let totalDY = (edit.offsetY + animDY) * size.height
+        let totalScale = max(0.2, edit.scale * animScale)
+        let totalRotRad = (edit.rotationDegrees + animRotDeg) * .pi / 180.0
+        let anchorPt = CGPoint(x: anchorNorm.x * size.width, y: anchorNorm.y * size.height)
+
+        let needsCutoutTransform = abs(totalDX) > 0.25
+            || abs(totalDY) > 0.25
+            || abs(totalScale - 1.0) > 0.002
+            || abs(totalRotRad) > 0.002
+
+        // 1. Optional Object Silhouette Glow / Aura (rendered behind the object in .screen blend)
+        if let mask = mask, (edit.glowEnabled || edit.animationStyle == .pulseGlow) {
+            let glowStrength = (edit.glowEnabled ? edit.glowIntensity : 0.65) * glowPulseMul
+            if glowStrength > 0.02 {
+                drawObjectSilhouetteGlow(
+                    mask: mask,
+                    color: edit.glowColor,
+                    intensity: glowStrength,
+                    anchorPt: anchorPt,
+                    dx: totalDX,
+                    dy: totalDY,
+                    scale: totalScale,
+                    rotRad: totalRotRad,
+                    in: ctx,
+                    size: size
+                )
+            }
+        }
+
+        // 2. Masked Object Pixel Edits (In-Place OR Transformed Cutout)
+        if let mask = mask {
+            let effectiveHue = edit.hueShift + animHueDeg
+            let filteredSource: CGImage?
+            if edit.hasPixelToneChanges {
+                filteredSource = applyPerObjectCIFilters(
+                    to: baseImage,
+                    hueDegrees: effectiveHue,
+                    saturation: edit.saturation,
+                    brightness: edit.brightness,
+                    contrast: edit.contrast,
+                    blurRadius: edit.blurRadius * scaleFactor
+                )
+            } else {
+                filteredSource = nil
+            }
+
+            if !needsCutoutTransform {
+                // Fast pixel-exact in-place edit (zero edge artifacts!)
+                ctx.saveGState()
+                clipWithTopDownMask(mask, in: ctx, size: size)
+
+                if let filtered = filteredSource {
+                    ctx.saveGState()
+                    ctx.translateBy(x: 0, y: size.height)
+                    ctx.scaleBy(x: 1, y: -1)
+                    ctx.draw(filtered, in: fullRect)
+                    ctx.restoreGState()
+                }
+
+                if edit.colorEnabled && edit.colorStrength > 0.01 {
+                    applyColorTintFill(edit.color, strength: edit.colorStrength, isSaturated: isSaturated, in: ctx, rect: fullRect)
+                }
+
+                // Dim / fade / hide object cleanly if opacity < 1.0
+                if edit.opacity < 0.99 {
+                    let dimAlpha = max(0, min(1, 1.0 - edit.opacity))
+                    if let blurredBG = applyPerObjectCIFilters(
+                        to: baseImage,
+                        hueDegrees: 0,
+                        saturation: 0.75,
+                        brightness: -0.18,
+                        contrast: 0.92,
+                        blurRadius: 18.0 * scaleFactor
+                    ) {
+                        ctx.saveGState()
+                        ctx.setAlpha(CGFloat(dimAlpha))
+                        ctx.translateBy(x: 0, y: size.height)
+                        ctx.scaleBy(x: 1, y: -1)
+                        ctx.draw(blurredBG, in: fullRect)
+                        ctx.restoreGState()
+                    } else {
+                        ctx.setFillColor(CGColor(red: 0.05, green: 0.06, blue: 0.10, alpha: dimAlpha * 0.85))
+                        ctx.fill(fullRect)
+                    }
+                }
+                ctx.restoreGState()
+            } else {
+                // Cutout & Transform path: move, scale, rotate, float, sway, or bounce ANY object!
+                let width = Int(size.width)
+                let height = Int(size.height)
+                if width > 0, height > 0, let cutCtx = CGContext(
+                    data: nil,
+                    width: width,
+                    height: height,
+                    bitsPerComponent: 8,
+                    bytesPerRow: width * 4,
+                    space: colorSpace,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                ) {
+                    cutCtx.interpolationQuality = .high
+                    cutCtx.translateBy(x: 0, y: size.height)
+                    cutCtx.scaleBy(x: 1, y: -1)
+                    clipWithTopDownMask(mask, in: cutCtx, size: size)
+
+                    // Draw source (or filtered source) upright into cutout buffer
+                    cutCtx.saveGState()
+                    cutCtx.translateBy(x: 0, y: size.height)
+                    cutCtx.scaleBy(x: 1, y: -1)
+                    cutCtx.draw(filteredSource ?? baseImage, in: fullRect)
+                    cutCtx.restoreGState()
+
+                    if edit.colorEnabled && edit.colorStrength > 0.01 {
+                        applyColorTintFill(edit.color, strength: edit.colorStrength, isSaturated: isSaturated, in: cutCtx, rect: fullRect)
+                    }
+
+                    if let cutoutImg = cutCtx.makeImage() {
+                        // Softly blend source silhouette area so moving object doesn't leave a sharp ghost behind
+                        if let softFill = applyPerObjectCIFilters(
+                            to: baseImage,
+                            hueDegrees: 0,
+                            saturation: 0.85,
+                            brightness: -0.05,
+                            contrast: 0.95,
+                            blurRadius: 14.0 * scaleFactor
+                        ) {
+                            ctx.saveGState()
+                            clipWithTopDownMask(mask, in: ctx, size: size)
+                            ctx.setAlpha(0.75)
+                            ctx.translateBy(x: 0, y: size.height)
+                            ctx.scaleBy(x: 1, y: -1)
+                            ctx.draw(softFill, in: fullRect)
+                            ctx.restoreGState()
+                        }
+
+                        // Draw transformed object cutout cleanly around its centroid
+                        ctx.saveGState()
+                        ctx.setAlpha(CGFloat(max(0, min(1, edit.opacity))))
+                        ctx.translateBy(x: anchorPt.x + totalDX, y: anchorPt.y + totalDY)
+                        ctx.rotate(by: CGFloat(totalRotRad))
+                        ctx.scaleBy(x: CGFloat(totalScale), y: CGFloat(totalScale))
+                        ctx.translateBy(x: -anchorPt.x, y: -anchorPt.y)
+
+                        ctx.translateBy(x: 0, y: size.height)
+                        ctx.scaleBy(x: 1, y: -1)
+                        ctx.draw(cutoutImg, in: fullRect)
+                        ctx.restoreGState()
+                    }
+                }
+            }
+        }
+
+        // 3. Optional Custom Sticker / Photo / Logo Overlay on ANY Object
+        if let stickerData = edit.stickerPNGData, let stickerImg = cachedSticker(for: stickerData) {
+            let imgW = max(1.0, Double(stickerImg.width))
+            let imgH = max(1.0, Double(stickerImg.height))
+            let drawW = max(16.0, edit.stickerScale * size.width)
+            let drawH = drawW * (imgH / imgW)
+            let cx = anchorPt.x + totalDX + edit.stickerOffsetX * size.width
+            let cy = anchorPt.y + totalDY + edit.stickerOffsetY * size.height
+            let rot = totalRotRad + edit.stickerRotation * .pi / 180.0
 
             ctx.saveGState()
-            clipWithTopDownMask(mask, in: ctx, size: size)
-
-            if entry.isSaturated {
-                // Saturated items (purple bedding, pink mug, tan teddy):
-                // Replace hue & saturation via .color blend, then lightly modulate luminance for darker tones
-                ctx.setBlendMode(.color)
-                ctx.setFillColor(edit.color.cgColor(alpha: edit.strength))
-                ctx.fill(fullRect)
-
-                ctx.setBlendMode(.multiply)
-                ctx.setFillColor(edit.color.cgColor(alpha: edit.strength * 0.24))
-                ctx.fill(fullRect)
-            } else {
-                // Light neutral items (cream sweater, white chair, light curtains, pale wall, oak desk):
-                // Multiply preserves knit lines, shadows & highlights while dyeing white/cream cleanly
-                ctx.setBlendMode(.multiply)
-                ctx.setFillColor(edit.color.cgColor(alpha: edit.strength * 0.72))
-                ctx.fill(fullRect)
-
-                ctx.setBlendMode(.color)
-                ctx.setFillColor(edit.color.cgColor(alpha: edit.strength * 0.34))
-                ctx.fill(fullRect)
-            }
+            ctx.setAlpha(CGFloat(max(0, min(1, edit.stickerOpacity * edit.opacity))))
+            ctx.translateBy(x: cx, y: cy)
+            ctx.rotate(by: CGFloat(rot))
+            // Locally un-flip so sticker image draws right-side up
+            ctx.scaleBy(x: 1, y: -1)
+            ctx.draw(stickerImg, in: CGRect(x: -drawW * 0.5, y: -drawH * 0.5, width: drawW, height: drawH))
             ctx.restoreGState()
         }
+
+        // 4. Optional Custom Text Label on ANY Object
+        let trimmedText = edit.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if edit.textEnabled && !trimmedText.isEmpty {
+            let cx = anchorPt.x + totalDX + edit.textOffsetX * size.width
+            let cy = anchorPt.y + totalDY + edit.textOffsetY * size.height
+            let rot = totalRotRad + edit.textRotation * .pi / 180.0
+            let fontSize = max(9.0, edit.textSize * scaleFactor)
+
+            let approxW = max(46.0 * scaleFactor, Double(trimmedText.count) * fontSize * 0.60 + 22.0 * scaleFactor)
+            let boxW = min(size.width * 0.65, approxW)
+            let boxH = fontSize * 1.55 + 6.0 * scaleFactor
+
+            ctx.saveGState()
+            ctx.setAlpha(CGFloat(max(0.05, min(1.0, edit.opacity))))
+            ctx.translateBy(x: cx, y: cy)
+            ctx.rotate(by: CGFloat(rot))
+
+            if edit.textBgOpacity > 0.02 {
+                let pillRect = CGRect(x: -boxW * 0.5, y: -boxH * 0.5, width: boxW, height: boxH)
+                let pillPath = CGPath(
+                    roundedRect: pillRect,
+                    cornerWidth: 8.0 * scaleFactor,
+                    cornerHeight: 8.0 * scaleFactor,
+                    transform: nil
+                )
+                ctx.addPath(pillPath)
+                ctx.setFillColor(edit.textBgColor.cgColor(alpha: edit.textBgOpacity))
+                ctx.fillPath()
+                ctx.addPath(pillPath)
+                ctx.setStrokeColor(CGColor(red: 1, green: 1, blue: 1, alpha: 0.18 * edit.textBgOpacity))
+                ctx.setLineWidth(1.0 * scaleFactor)
+                ctx.strokePath()
+            }
+
+            let baselineY = fontSize * 0.34
+            drawTextLine(
+                trimmedText,
+                in: ctx,
+                at: CGPoint(x: 1.0 * scaleFactor, y: baselineY + 1.1 * scaleFactor),
+                fontName: "HelveticaNeue-Bold",
+                fontSize: fontSize,
+                color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45),
+                alignment: .center,
+                maxWidth: boxW - 10.0 * scaleFactor
+            )
+            drawTextLine(
+                trimmedText,
+                in: ctx,
+                at: CGPoint(x: 0, y: baselineY),
+                fontName: "HelveticaNeue-Bold",
+                fontSize: fontSize,
+                color: edit.textColor.cgColor(alpha: 0.98),
+                alignment: .center,
+                maxWidth: boxW - 10.0 * scaleFactor
+            )
+            ctx.restoreGState()
+        }
+    }
+
+    private func applyColorTintFill(
+        _ color: SceneColor,
+        strength: Double,
+        isSaturated: Bool,
+        in ctx: CGContext,
+        rect: CGRect
+    ) {
+        if isSaturated {
+            ctx.setBlendMode(.color)
+            ctx.setFillColor(color.cgColor(alpha: strength))
+            ctx.fill(rect)
+            ctx.setBlendMode(.multiply)
+            ctx.setFillColor(color.cgColor(alpha: strength * 0.24))
+            ctx.fill(rect)
+        } else {
+            ctx.setBlendMode(.multiply)
+            ctx.setFillColor(color.cgColor(alpha: strength * 0.72))
+            ctx.fill(rect)
+            ctx.setBlendMode(.color)
+            ctx.setFillColor(color.cgColor(alpha: strength * 0.34))
+            ctx.fill(rect)
+        }
+    }
+
+    private func applyPerObjectCIFilters(
+        to image: CGImage,
+        hueDegrees: Double,
+        saturation: Double,
+        brightness: Double,
+        contrast: Double,
+        blurRadius: Double
+    ) -> CGImage? {
+        var ci = CIImage(cgImage: image)
+        let extent = ci.extent
+
+        if abs(hueDegrees) > 0.5, let hueFilter = CIFilter(name: "CIHueAdjust") {
+            hueFilter.setValue(ci, forKey: kCIInputImageKey)
+            hueFilter.setValue(hueDegrees * .pi / 180.0, forKey: kCIInputAngleKey)
+            if let out = hueFilter.outputImage { ci = out }
+        }
+
+        if abs(saturation - 1.0) > 0.01 || abs(brightness) > 0.01 || abs(contrast - 1.0) > 0.01,
+           let controls = CIFilter(name: "CIColorControls") {
+            controls.setValue(ci, forKey: kCIInputImageKey)
+            controls.setValue(saturation, forKey: kCIInputSaturationKey)
+            controls.setValue(brightness, forKey: kCIInputBrightnessKey)
+            controls.setValue(contrast, forKey: kCIInputContrastKey)
+            if let out = controls.outputImage { ci = out }
+        }
+
+        if blurRadius > 0.1, let blur = CIFilter(name: "CIGaussianBlur") {
+            let clamped = ci.clampedToExtent()
+            blur.setValue(clamped, forKey: kCIInputImageKey)
+            blur.setValue(blurRadius, forKey: kCIInputRadiusKey)
+            if let out = blur.outputImage {
+                ci = out.cropped(to: extent)
+            }
+        }
+
+        return ciContext.createCGImage(ci, from: extent)
+    }
+
+    private func drawObjectSilhouetteGlow(
+        mask: CGImage,
+        color: SceneColor,
+        intensity: Double,
+        anchorPt: CGPoint,
+        dx: Double,
+        dy: Double,
+        scale: Double,
+        rotRad: Double,
+        in ctx: CGContext,
+        size: CGSize
+    ) {
+        let blurRadius = max(6.0, 18.0 * (size.width / 1024.0))
+        let maskCI = CIImage(cgImage: mask)
+        let extent = maskCI.extent
+        guard let blur = CIFilter(name: "CIGaussianBlur") else { return }
+        blur.setValue(maskCI.clampedToExtent(), forKey: kCIInputImageKey)
+        blur.setValue(blurRadius, forKey: kCIInputRadiusKey)
+        guard let blurredOut = blur.outputImage?.cropped(to: extent),
+              let blurredMask = ciContext.createCGImage(blurredOut, from: extent) else { return }
+
+        // Ensure DeviceGray no-alpha mask for clipping the glow aura
+        let gw = blurredMask.width
+        let gh = blurredMask.height
+        guard let grayCtx = CGContext(
+            data: nil,
+            width: gw,
+            height: gh,
+            bitsPerComponent: 8,
+            bytesPerRow: gw,
+            space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue
+        ) else { return }
+        grayCtx.draw(blurredMask, in: CGRect(x: 0, y: 0, width: gw, height: gh))
+        guard let glowClipMask = grayCtx.makeImage() else { return }
+
+        ctx.saveGState()
+        ctx.translateBy(x: anchorPt.x + dx, y: anchorPt.y + dy)
+        ctx.rotate(by: CGFloat(rotRad))
+        ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        ctx.translateBy(x: -anchorPt.x, y: -anchorPt.y)
+
+        clipWithTopDownMask(glowClipMask, in: ctx, size: size)
+        ctx.setBlendMode(.screen)
+        ctx.setFillColor(color.cgColor(alpha: min(0.88, intensity * 0.55)))
+        ctx.fill(CGRect(origin: .zero, size: size))
+        ctx.restoreGState()
     }
 
     // MARK: - Custom Text on Pink Mug

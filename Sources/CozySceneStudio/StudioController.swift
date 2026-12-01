@@ -5,8 +5,26 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum CanvasEditTool: String, CaseIterable, Identifiable {
+    case select = "Select"
+    case magicPick = "Magic Pick"
+    case paintMask = "Paint Mask"
+    case eraseMask = "Erase Mask"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .select: return "cursorarrow"
+        case .magicPick: return "wand.and.rays"
+        case .paintMask: return "paintbrush.pointed.fill"
+        case .eraseMask: return "eraser.fill"
+        }
+    }
+}
+
 /// Single source of truth for CozyScene Studio state, async frame rendering,
-/// timeline-locked Voice + Ambience audio playback, Subtitle synchronization, and persistence.
+/// timeline-locked Voice + Ambience audio playback, Subtitle synchronization, and universal Any-Object editing.
 @MainActor
 final class StudioController: ObservableObject {
     @Published var project: SceneProject = SceneProject() {
@@ -19,6 +37,22 @@ final class StudioController: ObservableObject {
     @Published var previewFrame: CGImage?
     @Published var selectedSection: DetailSection = .roomItems
     @Published var selectedRoomItem: RoomItemKind = .sweater
+    @Published var selectedObjectTarget: EditableObjectTarget = .roomItem(.sweater) {
+        didSet {
+            if case .roomItem(let kind) = selectedObjectTarget {
+                selectedRoomItem = kind
+            }
+            scheduleRender()
+        }
+    }
+    @Published var canvasTool: CanvasEditTool = .select {
+        didSet { scheduleRender() }
+    }
+    @Published var magicTolerance: Double = 0.22
+    @Published var brushRadiusNorm: Double = 0.030
+    @Published var showMaskOverlay: Bool = false {
+        didSet { scheduleRender() }
+    }
     @Published var isPlaying: Bool = true {
         didSet {
             lastTick = .now
@@ -337,14 +371,18 @@ final class StudioController: ObservableObject {
         let vTrack = voiceTrack
         let vOffset = (vTrack?.isCustomFile == true) ? snapshotProject.customAudioOffset : 0.0
         let vLevel: Float = snapshotProject.voiceEnabled ? (vTrack?.level(at: snapshotTime - vOffset) ?? 0) : 0
+        let shouldHighlight = showMaskOverlay || canvasTool == .paintMask || canvasTool == .eraseMask
+        let targetForHighlight = selectedObjectTarget
 
         renderQueue.async { [weak self] in
+            let hiMask = shouldHighlight ? r.resolveMask(for: targetForHighlight, project: snapshotProject) : nil
             let rendered = r.renderFrame(
                 baseImage: img,
                 project: snapshotProject,
                 time: snapshotTime,
                 size: renderSize,
-                voiceLevel: vLevel
+                voiceLevel: vLevel,
+                highlightedObjectMask: hiMask
             )
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -357,6 +395,209 @@ final class StudioController: ObservableObject {
                 }
             }
         }
+    }
+
+    // MARK: - Universal "Edit Everything on Any Object" Actions
+
+    func currentObjectEdit() -> ObjectEditSettings {
+        switch selectedObjectTarget {
+        case .roomItem(let kind):
+            return project.objectEdit(for: kind)
+        case .custom(let id):
+            return project.customObjects.first(where: { $0.id == id })?.edit ?? ObjectEditSettings()
+        }
+    }
+
+    func updateCurrentObjectEdit(_ edit: ObjectEditSettings) {
+        var updated = project
+        switch selectedObjectTarget {
+        case .roomItem(let kind):
+            updated.setObjectEdit(edit, for: kind)
+        case .custom(let id):
+            if let idx = updated.customObjects.firstIndex(where: { $0.id == id }) {
+                updated.customObjects[idx].edit = edit
+            }
+        }
+        project = updated
+    }
+
+    func selectedObjectName() -> String {
+        switch selectedObjectTarget {
+        case .roomItem(let kind):
+            return kind.rawValue
+        case .custom(let id):
+            return project.customObjects.first(where: { $0.id == id })?.name ?? "Custom Object"
+        }
+    }
+
+    func magicPickObject(at normPoint: CGPoint) {
+        guard let img = baseImage else { return }
+        let clamped = CGPoint(x: max(0.005, min(0.995, normPoint.x)), y: max(0.005, min(0.995, normPoint.y)))
+        guard let res = MagicSelectionEngine.createMagicMaskPNG(
+            from: img,
+            seedNormalized: clamped,
+            tolerance: magicTolerance
+        ) else {
+            flashStatus("Could not pick region at that point — try increasing Tolerance.")
+            return
+        }
+
+        let palette: [UInt32] = [0x38BDF8, 0xF472B6, 0x86EFAC, 0xFBBF24, 0xC084FC, 0xFB7185]
+        let defaultHex = palette[project.customObjects.count % palette.count]
+        var edit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: defaultHex), colorStrength: 0.72)
+        edit.glowColor = SceneColor(hex: defaultHex)
+
+        let layer = CustomObjectLayer(
+            name: "Object \(project.customObjects.count + 1)",
+            hotspot: res.centroid,
+            maskPNGData: res.pngData,
+            seedPoint: clamped,
+            magicTolerance: magicTolerance,
+            isSaturated: false,
+            edit: edit
+        )
+        var updated = project
+        updated.customObjects.append(layer)
+        project = updated
+        selectedSection = .roomItems
+        selectedObjectTarget = .custom(layer.id)
+        canvasTool = .select
+        flashStatus("Picked \"\(layer.name)\" — edit Color, Tone, Glow, Motion, Text or Sticker!")
+    }
+
+    func recomputeMagicMask(for id: UUID, tolerance: Double) {
+        guard let img = baseImage,
+              let idx = project.customObjects.firstIndex(where: { $0.id == id }),
+              let seed = project.customObjects[idx].seedPoint else { return }
+        guard let res = MagicSelectionEngine.createMagicMaskPNG(
+            from: img,
+            seedNormalized: seed,
+            tolerance: tolerance
+        ) else { return }
+
+        var updated = project
+        updated.customObjects[idx].magicTolerance = tolerance
+        updated.customObjects[idx].maskPNGData = res.pngData
+        updated.customObjects[idx].hotspot = res.centroid
+        project = updated
+    }
+
+    func paintMaskStroke(from startNorm: CGPoint, to endNorm: CGPoint, erase: Bool) {
+        var updated = project
+        switch selectedObjectTarget {
+        case .roomItem(let kind):
+            // Clone built-in mask PNG on first paint/erase edit so user can refine ANY room object pixel-by-pixel!
+            var existingData = updated.roomObjectCustomMasks[kind.rawValue]
+            if existingData == nil, let builtIn = renderer.resolveMask(for: .roomItem(kind), project: updated) {
+                existingData = MagicSelectionEngine.encodeMaskPNG(from: builtIn)
+            }
+            if let res = MagicSelectionEngine.paintStrokeOnMask(
+                existingPNG: existingData,
+                from: startNorm,
+                to: endNorm,
+                brushRadiusNorm: brushRadiusNorm,
+                erase: erase
+            ) {
+                updated.roomObjectCustomMasks[kind.rawValue] = res.pngData
+                project = updated
+            }
+        case .custom(let id):
+            guard let idx = updated.customObjects.firstIndex(where: { $0.id == id }) else { return }
+            if let res = MagicSelectionEngine.paintStrokeOnMask(
+                existingPNG: updated.customObjects[idx].maskPNGData,
+                from: startNorm,
+                to: endNorm,
+                brushRadiusNorm: brushRadiusNorm,
+                erase: erase
+            ) {
+                updated.customObjects[idx].maskPNGData = res.pngData
+                if res.coverage > 0.0005 {
+                    updated.customObjects[idx].hotspot = res.centroid
+                }
+                project = updated
+            }
+        }
+    }
+
+    func addCustomShapeObject(isEllipse: Bool = true) {
+        let center = CGPoint(x: 0.50, y: 0.48)
+        let png = MagicSelectionEngine.createShapeMaskPNG(
+            centerNormalized: center,
+            radiusX: 0.085,
+            radiusY: 0.115,
+            isEllipse: isEllipse
+        )
+        let edit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: 0x38BDF8), colorStrength: 0.65)
+        let layer = CustomObjectLayer(
+            name: isEllipse ? "Region \(project.customObjects.count + 1)" : "Box \(project.customObjects.count + 1)",
+            hotspot: center,
+            maskPNGData: png,
+            isSaturated: false,
+            edit: edit
+        )
+        var updated = project
+        updated.customObjects.append(layer)
+        project = updated
+        selectedSection = .roomItems
+        selectedObjectTarget = .custom(layer.id)
+        flashStatus("Added \"\(layer.name)\" — use Paint/Erase Mask to shape it anywhere!")
+    }
+
+    func addFloatingTextObject() {
+        var edit = ObjectEditSettings()
+        edit.textEnabled = true
+        edit.text = "Cozy Vibes ✨"
+        edit.textSize = 22
+        edit.textColor = SceneColor(hex: 0xFFFFFF)
+        edit.textBgOpacity = 0.68
+        let layer = CustomObjectLayer(
+            name: "Text \(project.customObjects.count + 1)",
+            hotspot: CGPoint(x: 0.50, y: 0.22),
+            maskPNGData: nil,
+            isSaturated: false,
+            edit: edit
+        )
+        var updated = project
+        updated.customObjects.append(layer)
+        project = updated
+        selectedSection = .roomItems
+        selectedObjectTarget = .custom(layer.id)
+        flashStatus("Added floating text layer — drag Move X/Y or style in Text & Sticker!")
+    }
+
+    func importStickerForSelectedObject() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .tiff, .image]
+        panel.allowsMultipleSelection = false
+        panel.message = "Choose a PNG/JPG sticker, logo, or photo to place on \(selectedObjectName())"
+        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        var edit = currentObjectEdit()
+        edit.stickerPNGData = data
+        updateCurrentObjectEdit(edit)
+        flashStatus("Attached \(url.lastPathComponent) to \(selectedObjectName())")
+    }
+
+    func deleteCustomObject(_ id: UUID) {
+        var updated = project
+        updated.customObjects.removeAll { $0.id == id }
+        project = updated
+        selectedObjectTarget = .roomItem(.sweater)
+        flashStatus("Deleted custom object")
+    }
+
+    func resetSelectedObject() {
+        var updated = project
+        switch selectedObjectTarget {
+        case .roomItem(let kind):
+            updated.setObjectEdit(ObjectEditSettings(colorEnabled: false, color: kind.defaultTintColor), for: kind)
+            updated.roomObjectCustomMasks.removeValue(forKey: kind.rawValue)
+        case .custom(let id):
+            if let idx = updated.customObjects.firstIndex(where: { $0.id == id }) {
+                updated.customObjects[idx].edit = ObjectEditSettings()
+            }
+        }
+        project = updated
+        flashStatus("Reset \(selectedObjectName())")
     }
 
     // MARK: - File Operations

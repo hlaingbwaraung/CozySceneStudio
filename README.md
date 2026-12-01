@@ -1,9 +1,9 @@
-# CozyScene Studio v1.3.2 (macOS Video Maker)
+# CozyScene Studio v1.4.0 (macOS Video Maker)
 
-A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically calibrated to animate and edit every detail of `Cozy_Rainy_Night_Study_Room.png` (and any custom room artwork).
+A native **macOS SwiftUI + CoreImage + AVFoundation** video maker specifically calibrated to animate and edit **EVERYTHING on ANY object** in `Cozy_Rainy_Night_Study_Room.png` — or **any custom photo/artwork** you open.
 
-## Scene-Specific Editable Details
-- **Per-Item Room Color & Text Editing** — Click any item right on the live canvas or in the **Room Items** inspector to recolor **Bed & Pillow**, **Teddy Bear**, **Girl's Sweater**, **Study Chair**, **Curtains**, **Wall Paint**, **Desk Wood**, and **Pink Mug** using pixel-exact masks that preserve shading, folds, and gingham checks. Add custom printed text & colors on the **Pink Mug**, custom scrolling text & colors on the **Laptop Screen**, custom **Wall Poster** lines/background/ink colors, and custom colors for every light, particle, overlay, and subtitle.
+## Scene-Specific & Universal Any-Object Editing
+- **Edit Everything on Any Object (`Any Object` Studio)** — Includes **14 built-in pixel-exact room masks** (**Bed & Pillow**, **Teddy Bear**, **Girl's Sweater**, **Girl's Hair**, **Study Chair**, **Curtains**, **Wall Paint**, **Bookshelf**, **Desk Wood**, **Open Notebook**, **Laptop Shell**, **Potted Plant**, **Pencil Cup**, and **Pink Mug**) **PLUS** a universal **Magic Pick** click-to-select wand, **Paint Mask / Erase Mask** brush, **Shape Region**, and **Free Text / Sticker** tools that let you select and edit **ANY object in ANY image**. Every object supports **Color Tint**, **Hue/Saturation/Brightness/Contrast**, **Opacity/Hide**, **Soft Blur**, **Silhouette Glow/Aura**, **Move X/Y, Scale & Rotation**, **Live Video Animations** (*Gentle Float, Soft Sway, Pulse Glow, Heartbeat Bounce, Color Cycle*), **Custom Text**, and **Custom Image/Sticker/Logo Overlays**.
 - **Pixel-Exact Window Rain & Storm (Zero Rain in Room)** — Rendered into an offscreen buffer clipped strictly to a pixel-exact `mask_window_glass.png` so zero rain drops or streaks ever leak onto the potted plant, colored pencils, bunny lamp, desk lamp, laptop bezel, curtains, or desk. Customize rain color, night sky tint, intensity, speed, wind tilt, glass droplets, mist, and lightning flashes.
 - **Lamps & Warm Glow** — Desk lamp brightness, custom RGB color or warmth slider, organic flicker, plus custom-colored pulsing glow for the bunny nightlight.
 - **Distant Apartment Windows** — Independent custom-colored apartment windows outside in the rain gently flickering and turning on/off strictly inside the window glass mask.

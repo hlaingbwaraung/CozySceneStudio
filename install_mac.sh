@@ -86,9 +86,9 @@ cat > "${APP_BUNDLE}/Contents/Info.plist" <<EOF
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.3.2</string>
+    <string>1.4.0</string>
     <key>CFBundleVersion</key>
-    <string>7</string>
+    <string>8</string>
 ${ICON_PLIST_ENTRY}
     <key>LSMinimumSystemVersion</key>
     <string>14.0</string>
@@ -127,6 +127,6 @@ else
   sudo xattr -cr "${INSTALL_DEST}" >/dev/null 2>&1 || true
 fi
 
-echo "4/4 Launching ${DISPLAY_NAME} v1.3.2..."
+echo "4/4 Launching ${DISPLAY_NAME} v1.4.0..."
 open -n "${INSTALL_DEST}"
 echo "Installed successfully at: ${INSTALL_DEST}"

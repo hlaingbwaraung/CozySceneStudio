@@ -38,17 +38,18 @@ final class CozySceneCoreTests: XCTestCase {
         abs(a.0 - b.0) + abs(a.1 - b.1) + abs(a.2 - b.2)
     }
 
-    func testDefaultSceneImageAndAllNineMasksLoad() throws {
+    func testDefaultSceneImageAndAllFifteenMasksLoad() throws {
         let image = try XCTUnwrap(CozySceneResources.loadDefaultSceneImage(), "Bundled scene artwork should load")
         XCTAssertEqual(image.width, 1024)
         XCTAssertEqual(image.height, 576)
 
-        let maskNames = [
-            "mask_window_glass", "mask_mug", "mask_bedding", "mask_teddy",
-            "mask_sweater", "mask_chair", "mask_curtains", "mask_wall", "mask_desk"
-        ]
-        for name in maskNames {
-            let mask = try XCTUnwrap(CozySceneResources.loadAlphaMask(named: name), "Mask \(name) must load")
+        let windowMask = try XCTUnwrap(CozySceneResources.loadAlphaMask(named: "mask_window_glass"), "Window glass mask must load")
+        XCTAssertEqual(windowMask.width, 1024)
+        XCTAssertEqual(windowMask.height, 576)
+
+        XCTAssertEqual(RoomItemKind.allCases.count, 14)
+        for kind in RoomItemKind.allCases {
+            let mask = try XCTUnwrap(CozySceneResources.loadAlphaMask(named: kind.maskFileName), "Mask \(kind.maskFileName) must load")
             XCTAssertEqual(mask.width, 1024)
             XCTAssertEqual(mask.height, 576)
         }
@@ -317,5 +318,160 @@ final class CozySceneCoreTests: XCTestCase {
         XCTAssertTrue(AppUpdateHelper.isNewerVersion("v1.10.0", than: "v1.3.9"))
         XCTAssertFalse(AppUpdateHelper.isNewerVersion("v1.3.2", than: "v1.3.2"))
         XCTAssertFalse(AppUpdateHelper.isNewerVersion("v1.2.9", than: "v1.3.2"))
+    }
+
+    func testMagicPickBrushAndCustomObjectEditing() throws {
+        let base = try XCTUnwrap(CozySceneResources.loadDefaultSceneImage())
+        let renderer = SceneRenderer()
+        let size = CGSize(width: 512, height: 288)
+
+        // 1. Magic Pick any pixel on the Teddy Bear (0.165, 0.53)
+        let magic = try XCTUnwrap(
+            MagicSelectionEngine.createMagicMaskPNG(
+                from: base,
+                seedNormalized: CGPoint(x: 0.165, y: 0.53),
+                tolerance: 0.24
+            ),
+            "Magic Pick should generate a valid PNG mask for any clicked object"
+        )
+        XCTAssertGreaterThan(magic.coverage, 0.002)
+        XCTAssertLessThan(magic.coverage, 0.35)
+
+        // 2. Brush paint expands mask; erase shrinks mask
+        let painted = try XCTUnwrap(
+            MagicSelectionEngine.paintStrokeOnMask(
+                existingPNG: magic.pngData,
+                from: CGPoint(x: 0.20, y: 0.50),
+                to: CGPoint(x: 0.24, y: 0.50),
+                brushRadiusNorm: 0.03,
+                erase: false
+            )
+        )
+        XCTAssertGreaterThan(painted.coverage, magic.coverage)
+
+        let erased = try XCTUnwrap(
+            MagicSelectionEngine.paintStrokeOnMask(
+                existingPNG: painted.pngData,
+                from: CGPoint(x: 0.20, y: 0.50),
+                to: CGPoint(x: 0.24, y: 0.50),
+                brushRadiusNorm: 0.04,
+                erase: true
+            )
+        )
+        XCTAssertLessThan(erased.coverage, painted.coverage)
+
+        // 3. Render CustomObjectLayer with Color + Glow + Float Motion + Custom Text
+        var baseProj = SceneProject()
+        baseProj.cameraEnabled = false
+        baseProj.rainEnabled = false
+        baseProj.lightningEnabled = false
+        baseProj.deskLampEnabled = false
+        baseProj.bunnyLampEnabled = false
+        baseProj.apartmentLightsEnabled = false
+        baseProj.mugSteamEnabled = false
+        baseProj.laptopAnimEnabled = false
+        baseProj.dustMotesEnabled = false
+        baseProj.subtitlesEnabled = false
+        baseProj.overlayEnabled = false
+        baseProj.brightness = 0
+        baseProj.contrast = 1.0
+        baseProj.saturation = 1.0
+        baseProj.warmth = 0
+        baseProj.vignette = 0
+        baseProj.filmGrain = 0
+        baseProj.bloomStrength = 0
+
+        var customEdit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: 0x38BDF8), colorStrength: 0.85)
+        customEdit.glowEnabled = true
+        customEdit.glowColor = SceneColor(hex: 0x38BDF8)
+        customEdit.glowIntensity = 0.8
+        customEdit.animationStyle = .float
+        customEdit.textEnabled = true
+        customEdit.text = "TEDDY"
+
+        var editedProj = baseProj
+        editedProj.customObjects = [
+            CustomObjectLayer(
+                name: "Picked Teddy",
+                hotspot: magic.centroid,
+                maskPNGData: magic.pngData,
+                seedPoint: CGPoint(x: 0.165, y: 0.53),
+                magicTolerance: 0.24,
+                isSaturated: true,
+                edit: customEdit
+            )
+        ]
+
+        let clean = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: baseProj, time: 1.0, size: size)))
+        let edited = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: editedProj, time: 1.0, size: size)))
+        let w = Int(size.width), h = Int(size.height)
+
+        // Picked teddy region changed significantly
+        XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.165, ny: 0.53),
+                                       rgbAt(bytes: edited, width: w, height: h, nx: 0.165, ny: 0.53)), 25)
+        // Far away untouched sky pixel stays identical
+        XCTAssertEqual(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.84, ny: 0.14),
+                                 rgbAt(bytes: edited, width: w, height: h, nx: 0.84, ny: 0.14)), 0)
+    }
+
+    func testFullObjectEditToneGlowMotionAndTextOnNewRoomItems() throws {
+        let base = try XCTUnwrap(CozySceneResources.loadDefaultSceneImage())
+        let renderer = SceneRenderer()
+        let size = CGSize(width: 512, height: 288)
+
+        var baseProj = SceneProject()
+        baseProj.cameraEnabled = false
+        baseProj.rainEnabled = false
+        baseProj.lightningEnabled = false
+        baseProj.deskLampEnabled = false
+        baseProj.bunnyLampEnabled = false
+        baseProj.apartmentLightsEnabled = false
+        baseProj.mugSteamEnabled = false
+        baseProj.laptopAnimEnabled = false
+        baseProj.dustMotesEnabled = false
+        baseProj.subtitlesEnabled = false
+        baseProj.overlayEnabled = false
+        baseProj.brightness = 0
+        baseProj.contrast = 1.0
+        baseProj.saturation = 1.0
+        baseProj.warmth = 0
+        baseProj.vignette = 0
+        baseProj.filmGrain = 0
+        baseProj.bloomStrength = 0
+
+        var editedProj = baseProj
+        // Recolor & brighten Girl's Hair + add Hue/Glow on Potted Plant + add Text on Open Notebook
+        var hairEdit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: 0xF472B6), colorStrength: 0.88)
+        hairEdit.brightness = 0.18
+        hairEdit.saturation = 1.4
+        editedProj.setObjectEdit(hairEdit, for: .hair)
+
+        var plantEdit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: 0x38BDF8), colorStrength: 0.82)
+        plantEdit.hueShift = 90
+        plantEdit.glowEnabled = true
+        plantEdit.glowColor = SceneColor(hex: 0x38BDF8)
+        editedProj.setObjectEdit(plantEdit, for: .plant)
+
+        var nbEdit = ObjectEditSettings(colorEnabled: true, color: SceneColor(hex: 0xFEF08A), colorStrength: 0.72)
+        nbEdit.textEnabled = true
+        nbEdit.text = "Notes"
+        editedProj.setObjectEdit(nbEdit, for: .notebook)
+
+        let clean = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: baseProj, time: 1.5, size: size)))
+        let edited = rgbaBytes(of: try XCTUnwrap(renderer.renderFrame(baseImage: base, project: editedProj, time: 1.5, size: size)))
+        let w = Int(size.width), h = Int(size.height)
+
+        // Hair pixel changed significantly
+        XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.45, ny: 0.28),
+                                       rgbAt(bytes: edited, width: w, height: h, nx: 0.45, ny: 0.28)), 25)
+        // Potted plant leaf changed significantly
+        XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.675, ny: 0.44),
+                                       rgbAt(bytes: edited, width: w, height: h, nx: 0.675, ny: 0.44)), 25)
+        // Open notebook changed significantly
+        XCTAssertGreaterThan(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.63, ny: 0.74),
+                                       rgbAt(bytes: edited, width: w, height: h, nx: 0.63, ny: 0.74)), 25)
+        // Untouched bed corner stays identical
+        XCTAssertEqual(pixelDiff(rgbAt(bytes: clean, width: w, height: h, nx: 0.08, ny: 0.75),
+                                 rgbAt(bytes: edited, width: w, height: h, nx: 0.08, ny: 0.75)), 0)
     }
 }
